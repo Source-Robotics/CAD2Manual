@@ -1,0 +1,25 @@
+# manuals: your CAD data and what is made from it stay on your computer
+/work/
+
+# made by the tools
+/.cache/
+/player/dist/
+/examples/*.step
+/examples/*.stp
+
+# installed packages
+/.venv/
+node_modules/
+__pycache__/
+*.pyc
+
+# left by programs
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+.vscode/
+.idea/

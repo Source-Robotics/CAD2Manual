@@ -1,0 +1,168 @@
+/* Layout of the printable manual (tools/make_pdf.mjs). Every length is in mm or pt: the page is paper.
+   The page size and the margins come as custom properties on <html>, set by make_pdf.mjs:
+     --pw, --ph   paper width and height        --mx, --mt, --mb   margins (sides, top, bottom)
+     --pic-w, --pic-h   the picture of a step
+   tools/print/paginate.js builds the .page elements and moves the blocks of #flow into them.
+   Printing in grey must work: nothing here says something by colour alone; marks are outlines, not fills. */
+
+html, body { margin: 0; padding: 0; background: #fff; }
+body {
+  font: 9.5pt/1.35 "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: #111; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+* { box-sizing: border-box; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+a { color: inherit; text-decoration: none; }
+img { display: block; }
+
+#flow { width: calc(var(--pw) - 2 * var(--mx)); margin: 0 auto; }
+
+/* ------------------------------------------------------------------ a page */
+.page {
+  width: var(--pw); height: var(--ph); position: relative; overflow: hidden;
+  break-after: page; break-inside: avoid;
+}
+.page:last-child { break-after: auto; }
+.page > header, .page > footer {
+  position: absolute; left: var(--mx); right: var(--mx); display: flex; justify-content: space-between; align-items: baseline;
+  gap: 6mm; font-size: 7.5pt; color: #333; white-space: nowrap;
+}
+.page > header { top: 7.5mm; padding-bottom: 1.2mm; border-bottom: 0.2mm solid #777; }
+.page > footer { bottom: 6.5mm; padding-top: 1.2mm; border-top: 0.2mm solid #777; }
+.page > header .hc { font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.page > header .ht { flex: none; }
+.page > footer .fl { font-weight: 700; flex: none; }
+.page > footer .fm { overflow: hidden; text-overflow: ellipsis; color: #555; }
+.page > footer .fr { flex: none; font-variant-numeric: tabular-nums; }
+.page > .body {
+  position: absolute; left: var(--mx); right: var(--mx); top: var(--mt); height: calc(var(--ph) - var(--mt) - var(--mb));
+  display: flex; flex-direction: column; gap: 4mm;
+}
+.page.bare > .body { top: 0; left: 0; right: 0; height: var(--ph); }
+.bandbox { display: flex; gap: 5mm; align-items: flex-start; flex: none; }
+.bandbox > .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--gap, 4mm); }
+
+/* ------------------------------------------------------------------ cover */
+.cover { width: var(--pw); height: var(--ph); padding: 22mm 20mm 16mm; display: flex; flex-direction: column; }
+.cover .kicker { font-size: 11pt; letter-spacing: .14em; text-transform: uppercase; color: #444; }
+.cover h1 { font-size: 34pt; line-height: 1.05; margin-top: 2mm; font-weight: 700; }
+.cover .rule { height: 1mm; background: #111; margin-top: 6mm; }
+.cover .pic { flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 4mm 0; }
+.cover .pic img { max-width: 100%; max-height: 100%; }
+.cover .proposal {
+  border: 0.6mm solid #111; padding: 3mm 4mm; margin-bottom: 6mm; font-size: 10.5pt;
+}
+.cover .proposal b { display: block; font-size: 13pt; letter-spacing: .04em; text-transform: uppercase; }
+.cover dl { display: grid; grid-template-columns: max-content 1fr; column-gap: 6mm; row-gap: 1mm; margin: 0; font-size: 10pt; border-top: 0.2mm solid #777; padding-top: 4mm; }
+.cover dt { color: #444; }
+.cover dd { margin: 0; }
+
+/* ------------------------------------------------------------------ headings of sections */
+.sect h1 { font-size: 20pt; line-height: 1.1; font-weight: 700; }
+.sect p { margin-top: 1.5mm; color: #333; }
+.subhead { border-bottom: 0.3mm solid #111; padding-bottom: 0.8mm; display: flex; justify-content: space-between; align-items: baseline; gap: 4mm; }
+.subhead h2 { font-size: 11pt; font-weight: 700; }
+.subhead small { font-size: 8.5pt; color: #444; }
+
+/* ------------------------------------------------------------------ contents */
+.tl { display: flex; align-items: baseline; gap: 1.5mm; font-size: 8.5pt; line-height: 1.25; }
+.tl .n { flex: none; width: 7mm; text-align: right; color: #444; font-variant-numeric: tabular-nums; }
+.tl .t { flex: 0 1 auto; min-width: 0; }
+.tl .dots { flex: 1 1 4mm; min-width: 4mm; border-bottom: 0.2mm dotted #888; transform: translateY(-0.9mm); }
+.tl .p { flex: none; width: 7mm; text-align: right; font-variant-numeric: tabular-nums; }
+.tl .st { flex: none; font-size: 6.5pt; text-transform: uppercase; letter-spacing: .04em; border: 0.2mm solid #555; border-radius: 1mm; padding: 0 1mm; color: #333; }
+.tl.ch { font-size: 10pt; font-weight: 700; margin-top: 2.2mm; border-bottom: 0.2mm solid #111; padding-bottom: 0.6mm; }
+.tl.ch .n { width: auto; color: #111; }
+.tl.ch .dots { border: 0; }
+.tl.front { font-size: 10pt; font-weight: 700; }
+.tl.front .dots { border-bottom-color: #555; }
+
+/* ------------------------------------------------------------------ rows of a parts list */
+.row { display: grid; grid-template-columns: var(--thumb, 14mm) 10mm 1fr; column-gap: 2mm; align-items: center; min-height: var(--thumb, 14mm); font-size: 9pt; line-height: 1.2; }
+.row img, .row .noimg { width: var(--thumb, 14mm); height: var(--thumb, 14mm); }
+.row .qty { font-weight: 700; font-size: 11pt; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.row .nm small { display: block; color: #444; font-size: 7.5pt; }
+.row.tool { grid-template-columns: 1fr; min-height: 0; padding: 0.6mm 0; border-bottom: 0.2mm solid #ccc; }
+.row.tool .nm { display: flex; justify-content: space-between; gap: 3mm; }
+.row.tool .nm small { display: inline; flex: none; }
+.total { font-size: 10pt; border-top: 0.3mm solid #111; padding-top: 1.5mm; }
+.total b { font-size: 11pt; }
+
+/* ------------------------------------------------------------------ chapter opening */
+.chapter { border-top: 1mm solid #111; padding-top: 3mm; }
+.chapter .kicker { font-size: 8pt; letter-spacing: .1em; text-transform: uppercase; color: #333; font-weight: 700; }
+.chapter h1 { font-size: 19pt; line-height: 1.12; font-weight: 700; margin-top: 1mm; }
+/* an optional chapter and its steps: a solid frame (the dashed one means "proposed") with the condition */
+.optional { display: inline-block; margin-top: 1.2mm; padding: 0.6mm 2mm 0.7mm; border: 0.3mm solid #333; border-radius: 1.2mm; font-size: 9pt; line-height: 1.25; }
+.optional b { margin-right: 1.6mm; font-size: 6.5pt; text-transform: uppercase; letter-spacing: .08em; }
+.step .optional { display: block; width: max-content; max-width: 100%; margin-top: 0.8mm; font-size: 8pt; }
+body.compact .step .optional { font-size: 7pt; padding: 0.3mm 1.4mm 0.4mm; }
+.chapter .open { display: grid; grid-template-columns: var(--chap-w, 86mm) 1fr; column-gap: 6mm; margin-top: 3mm; align-items: start; }
+.chapter .open .pic { width: var(--chap-w, 86mm); height: var(--chap-h, 66mm); border: 0.2mm solid #999; border-radius: 1.5mm; overflow: hidden; }
+.chapter .open .pic img { width: 100%; height: 100%; }
+.chapter .cap { font-size: 7.5pt; color: #444; margin-top: 1mm; }
+.chapter .lbl, .side .lbl { font-size: 7pt; text-transform: uppercase; letter-spacing: .08em; color: #333; margin: 0 0 1mm; font-weight: 700; }
+.chapter .facts { font-size: 9.5pt; }
+.chapter .facts > div + div { margin-top: 3mm; }
+.chips { display: flex; flex-wrap: wrap; gap: 1.2mm 1.5mm; }
+.chips span { border: 0.25mm solid #333; border-radius: 1.2mm; padding: 0.3mm 1.8mm; font-size: 8.5pt; white-space: nowrap; }
+
+/* ------------------------------------------------------------------ a step */
+.step { border-top: 0.5mm solid #111; padding-top: 2mm; }
+.step .head { display: grid; grid-template-columns: max-content 1fr max-content; column-gap: 3.5mm; align-items: start; }
+.step .num { font-size: 25pt; font-weight: 700; line-height: 0.9; min-width: 11mm; font-variant-numeric: tabular-nums; }
+.step h2 { font-size: 12pt; line-height: 1.2; font-weight: 700; }
+.step .text { margin-top: 0.7mm; font-size: 9.5pt; }
+.step .mark, .mark {
+  font-size: 6.5pt; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; white-space: nowrap;
+  border: 0.3mm dashed #333; border-radius: 1.2mm; padding: 0.5mm 1.8mm; color: #222; margin-top: 0.6mm;
+}
+.step .main { display: grid; grid-template-columns: var(--pic-w) 1fr; column-gap: 4mm; margin-top: 2.2mm; align-items: start; }
+.step .pic { width: var(--pic-w); height: var(--pic-h); border: 0.2mm solid #999; border-radius: 1.5mm; overflow: hidden; position: relative; }
+.step .pic img { width: 100%; height: 100%; }
+.step .pic .cap { position: absolute; left: 1.5mm; bottom: 1.2mm; font-size: 7pt; color: #333; background: #fff; padding: 0 1mm; border-radius: 0.8mm; }
+.step .main.nopic, .chapter .open.nopic { grid-template-columns: 1fr; }   /* an action with nothing to draw: no empty box */
+.side { min-width: 0; }
+.side .rows { display: flex; flex-direction: column; gap: 1mm; margin-bottom: 2.5mm; --thumb: 13mm; }
+.side .row { grid-template-columns: 13mm max-content 1fr; }
+.side .tools { margin-bottom: 2.5mm; }
+.side .result { border: 0.2mm solid #999; border-radius: 1.2mm; overflow: hidden; max-width: 68mm; }   /* 560 pixels: 200 dots per inch end at 71 mm */
+.side .result img { width: 100%; height: auto; aspect-ratio: var(--pic-ar); }
+.notes { list-style: none; margin-top: 2mm; display: flex; flex-direction: column; gap: 1.2mm; }
+.notes li { font-size: 9pt; line-height: 1.3; padding: 1mm 2mm 1mm 2.5mm; }
+.notes li b { margin-right: 1.5mm; }
+.notes .warning { border: 0.3mm solid #111; border-left-width: 1.4mm; }
+.notes .info { border-left: 1.4mm solid #999; background: none; }
+.notes .doubt { border: 0.4mm dashed #111; }
+.notes .doubt b { text-transform: uppercase; font-size: 8pt; letter-spacing: .04em; }
+.notes .from { font-size: 9pt; }
+
+/* ------------------------------------------------------------------ screw checklist */
+.check { display: grid; grid-template-columns: 30mm 1fr; column-gap: 3mm; border-bottom: 0.2mm solid #999; padding: 1.2mm 0; align-items: start; }
+.check .nm { font-weight: 700; font-size: 10pt; }
+.check .nm small { display: block; font-weight: 400; font-size: 7.5pt; color: #333; }
+.check .use { display: flex; flex-wrap: wrap; gap: 1mm 3.2mm; font-size: 8pt; line-height: 1.25; }
+.check .use span { white-space: nowrap; }
+.check .use i { display: inline-block; width: 2.6mm; height: 2.6mm; border: 0.25mm solid #111; margin-right: 1mm; vertical-align: -0.4mm; }
+
+/* ------------------------------------------------------------------ compact: two columns of small steps */
+body.compact .step { padding-top: 1.5mm; }
+body.compact .step .num { font-size: 17pt; min-width: 8mm; }
+body.compact .step .head { column-gap: 2mm; grid-template-columns: max-content 1fr; }
+body.compact .step .pic .mark.inpic { position: absolute; right: 1.2mm; top: 1.2mm; margin: 0; background: #fff; font-size: 5.5pt; padding: 0.2mm 1.4mm; }
+body.compact .step h2 { font-size: 9.5pt; }
+body.compact .step .text { display: none; }
+body.compact .step.action .text { display: block; font-size: 8pt; }   /* a step without parts is its text */
+body.compact .step .main { display: block; margin-top: 1.5mm; }
+body.compact .step .pic { width: 100%; height: auto; aspect-ratio: var(--pic-ar); }
+body.compact .side .lbl, body.compact .side .result { display: none; }
+body.compact .side { display: flex; flex-wrap: wrap; gap: 1mm 3mm; margin-top: 1.2mm; align-items: center; }
+body.compact .side .rows { flex-direction: row; flex-wrap: wrap; gap: 0.6mm 3mm; margin: 0; --thumb: 8mm; }
+body.compact .side .row { grid-template-columns: 8mm max-content max-content; min-height: 8mm; font-size: 8pt; column-gap: 1mm; }
+body.compact .side .row .qty { font-size: 9pt; }
+body.compact .side .row .nm small { display: none; }
+body.compact .side .tools { margin: 0; }
+body.compact .chips span { font-size: 7.5pt; padding: 0.1mm 1.4mm; }
+body.compact .notes { margin-top: 1.2mm; gap: 0.8mm; }
+body.compact .notes li { font-size: 7.5pt; padding: 0.6mm 1.5mm; }
+body.compact .notes .doubt b { font-size: 7pt; }

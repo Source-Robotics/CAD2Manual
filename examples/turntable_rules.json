@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "rules": [
+    { "rule": "before", "first": "ISO 4762 M4x12", "then": "Controller board",
+      "why": "a key that slips off these screws would hit the board" },
+
+    { "rule": "action", "title": "Try the motor", "after": "ISO 4026 M3x4",
+      "text": "Connect the motor to the controller board and let it turn once in each direction.",
+      "why": "a dead motor is easy to change now and not later" },
+    { "rule": "action", "title": "Turn the table by hand", "after": "ISO 4026 M3x6-1",
+      "text": "It turns freely, and the belt stays between the flanges of both pulleys.",
+      "why": "the last check before the motor drives it" },
+
+    { "rule": "name", "file": "NEMA17 stepper motor", "name": "stepper motor",
+      "why": "there is only one motor" },
+
+    { "rule": "step", "part": "Standoff M3 x 6",
+      "text": "Turn them into the threaded holes by hand, until the hexagon rests on the plate.",
+      "why": "the CAD does not say that these holes have a thread" },
+    { "rule": "step", "part": "Table hub",
+      "text": "Hold it against the underside of the plate, with the four holes in line.",
+      "note": "The countersinks of the plate look away from the hub.",
+      "why": "the plate can be laid down the wrong way round" }
+  ]
+}

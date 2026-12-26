@@ -1,0 +1,9 @@
+# Python packages of CAD2Manual. Versions as tested with Python 3.12 on Windows 11.
+#   python -m pip install -r requirements.txt
+cadquery-ocp==8.0.1.1.0                     # Open CASCADE: reads STEP files and meshes them (imported as OCP)
+numpy==2.5.5
+manifold3d==4.0.0                           # solid bodies: is the way in free
+pywin32==312 ; sys_platform == "win32"      # only tools/sw_extract.py, to talk to SolidWorks; a STEP file needs none of it
+
+# Not installed by this file, wanted only by tools/print/check_pdf.py (checks a finished PDF):
+#   python -m pip install pymupdf==2.3

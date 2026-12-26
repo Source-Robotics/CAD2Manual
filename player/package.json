@@ -1,0 +1,23 @@
+{
+  "name": "cad2manual-player",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "description": "The page that plays step-by-step 3D assembly instructions (three.js), its review mode and its local server.",
+  "scripts": {
+    "prepare": "node build.mjs",
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "serve": "node serve.mjs"
+  },
+  "dependencies": {
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

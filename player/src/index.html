@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Assembly manual</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="bar">
+    <button id="menuBtn" class="icon" type="button" aria-label="Contents" aria-expanded="false" aria-controls="drawer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <div id="crumb"><span id="chapName"></span></div>
+    <div id="rvBar" hidden>
+      <span id="rvMsg" role="status"></span>
+      <button id="rvUndo" type="button" class="icon" disabled aria-label="Undo" title="Undo (Ctrl+Z)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L3.5 9.5 8 14M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/></svg>
+      </button>
+      <button id="rvRedo" type="button" class="icon" disabled aria-label="Redo" title="Redo (Ctrl+Y)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l4.5 4.5L16 14M20 9.5H10a5.5 5.5 0 0 0 0 11h3"/></svg>
+      </button>
+      <button id="qBtn" type="button" hidden aria-haspopup="dialog">Questions</button>
+      <button id="rvSave" type="button" class="primary">Save</button>
+    </div>
+    <div id="counter" aria-live="off"></div>
+    <div id="progress"><div id="progressFill"></div></div>
+  </header>
+
+  <button id="manualState" type="button" hidden title="Open the contents"></button>
+
+  <main id="stage">
+    <canvas id="gl" tabindex="0" aria-label="3D view of the assembly step"></canvas>
+    <div id="stageLeft">
+      <button id="homeBtn" class="round" type="button" aria-label="Back to the first step" title="Back to the first step">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6.5 9.5V20h11V9.5M10 20v-5h4v5"/></svg>
+      </button>
+    </div>
+    <div id="stageBtns">
+      <button id="qBack" type="button" hidden>Back to the question</button>
+      <button id="resetView" type="button" hidden>Reset view</button>
+      <button id="fsBtn" class="round" type="button" hidden aria-label="Full screen" aria-pressed="false" title="Full screen (F)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+    <div id="pickInfo" hidden></div>
+    <div id="notice" hidden><div id="noticeText" role="status"></div><div id="noticeBtns"></div></div>
+    <div id="chapterCard" hidden role="dialog" aria-labelledby="ccTitle">
+      <div id="ccBox">
+        <div id="ccKicker"></div>
+        <h2 id="ccTitle"></h2>
+        <p id="ccOptional" class="optional" hidden></p>
+        <img id="ccPic" alt="">
+        <div id="ccCols">
+          <div id="ccPartsBox"><h3>Parts</h3><ul id="ccParts"></ul></div>
+          <div id="ccToolsBox"><h3>Tools</h3><div id="ccTools"></div></div>
+        </div>
+        <button id="ccGo" type="button" class="primary">Start this chapter</button>
+      </div>
+    </div>
+    <div id="loading"><div id="loadingText">Loading the model</div><div id="loadingBar"><div id="loadingFill"></div></div></div>
+  </main>
+
+  <aside id="panel">
+    <div id="panelScroll">
+      <div id="stepHead">
+        <div id="stepNo"><span id="stepNoText"></span><span id="stepMark" hidden>proposed, not checked yet</span></div>
+        <p id="stepOpt" class="optional" hidden></p>
+        <h1 id="title"></h1>
+        <p id="text"></p>
+        <ul id="doubts" aria-label="Open doubts about this step"></ul>
+      </div>
+      <ul id="parts" aria-label="Parts for this step"></ul>
+      <div id="tools" aria-label="Tools"></div>
+      <ul id="notes" aria-label="Notes"></ul>
+      <section id="review" hidden>
+        <h2>Review</h2>
+        <p id="rvKeeps">When the plan is rebuilt: approved steps keep their content and their place, and so do steps you moved or whose parts you changed. On other steps your title, text, view, notes and tools are kept; their place is not.</p>
+        <div id="rvStatus"></div>
+        <p id="rvPinned" hidden><span></span> <button id="rvRelease" type="button" class="link">Let the planner decide again</button></p>
+        <section id="rkBox" hidden aria-label="Write a remark">
+          <label for="rkText">Write a remark</label>
+          <p id="rkPart" hidden><span id="rkPartName"></span> <button id="rkPartOff" type="button" class="link">not about a part</button></p>
+          <textarea id="rkText" rows="2" placeholder="What is wrong here, or what should change?"></textarea>
+          <button id="rkSend" type="button" disabled title="Ctrl+Enter">Keep this remark</button>
+          <ul id="rkList" aria-label="Remarks on this step"></ul>
+          <details id="rkMore" hidden><summary></summary><ul></ul></details>
+        </section>
+        <div class="rvRow">
+          <button id="rvUp" type="button">Move up</button>
+          <button id="rvDown" type="button">Move down</button>
+          <span class="rvTo"><label for="rvPlace">to place</label><input id="rvPlace" type="number" min="1" step="1" inputmode="numeric"><button id="rvGo" type="button">Move</button></span>
+        </div>
+        <div class="rvRow">
+          <button id="rvMerge" type="button">Merge with step before</button>
+          <button id="rvAdd" type="button" title="A step without parts directly after this one: check, grease, turn over">Add a step after</button>
+          <button id="rvSplit" type="button">Screws into their own step</button>
+          <button id="rvRemove" type="button">Remove this step</button>
+        </div>
+        <p id="rvMoveMsg" role="status" hidden></p>
+        <p id="rvEdited"></p>
+        <p id="rvWhy"></p>
+        <ul id="rvFlags"></ul>
+        <div id="rvQuestions" hidden></div>
+        <label>Name of the chapter <input id="rvChapter" type="text" autocomplete="off"></label>
+        <label>Title <input id="rvTitle" type="text" autocomplete="off"></label>
+        <label>Text <textarea id="rvText" rows="3"></textarea></label>
+        <label>Tools, separated by commas <input id="rvTools" type="text" autocomplete="off" placeholder="hex-2.5, soldering iron"></label>
+        <label>Add a note
+          <span class="rvRow">
+            <select id="rvNoteKind" aria-label="Kind of note"><option value="note">note</option><option value="warning">warning</option></select>
+            <input id="rvNoteText" type="text" autocomplete="off" aria-label="Text of the note">
+            <button id="rvNoteAdd" type="button">Add</button>
+          </span>
+        </label>
+        <div class="rvRow">
+          <button id="rvView" type="button" title="Store what you see now as this step's camera: direction, zoom and centre.">Use this view</button>
+          <button id="rvAuto" type="button" hidden title="Forget the stored zoom and centre; the direction stays and the framing is automatic again.">Automatic framing</button>
+          <button id="rvApprove" type="button">Approve</button>
+        </div>
+        <div class="rvRow" id="rvCheckRow" hidden>
+          <button id="rvCheck" type="button" title="Measures the ways in, the reach and what holds each part, in the order as it stands. The plan is not made again.">Measure the order as it is</button>
+        </div>
+        <p id="rvCheckMsg" role="status" hidden></p>
+        <details id="rvProblems"><summary></summary><ul></ul></details>
+      </section>
+    </div>
+    <nav id="nav" aria-label="Steps">
+      <button id="prev" type="button" aria-label="Previous step">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>Back</span>
+      </button>
+      <button id="replay" type="button" aria-label="Replay this step">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5"/></svg><span>Replay</span>
+      </button>
+      <button id="next" type="button" class="primary" aria-label="Next step">
+        <span>Next</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </nav>
+  </aside>
+
+  <section id="qView" hidden role="dialog" aria-labelledby="qTitle">
+    <div id="qHead">
+      <h2 id="qTitle" tabindex="-1">Questions for you</h2>
+      <span id="qCount"></span>
+      <span id="qMsg" role="status"></span>
+      <button id="qSave" type="button" class="primary">Save answers</button>
+      <button id="qClose" type="button">Back to the steps</button>
+    </div>
+    <div id="qScroll">
+      <p id="qAbout"></p>
+      <div id="qList"></div>
+    </div>
+  </section>
+
+  <div id="scrim" hidden></div>
+  <nav id="drawer" hidden aria-label="Contents">
+    <div id="drawerHead"><strong>Contents</strong>
+      <button id="drawerClose" class="icon" type="button" aria-label="Close contents">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="toc"></div>
+  </nav>
+  <div id="partMenu" hidden role="dialog" aria-labelledby="pmName">
+    <div id="pmHead">
+      <img id="pmPic" alt="" width="48" height="48">
+      <div><strong id="pmName"></strong><small id="pmKind"></small></div>
+      <button id="pmClose" class="icon" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="pmScope" class="pmRow" role="group" aria-label="Which of them"><button id="pmAll" type="button"></button><button id="pmOne" type="button">Only this one</button></div>
+    <div id="pmWhere"><p id="pmWhereText"></p><div class="pmRow"><button id="pmGo" type="button"></button><button id="pmHere" type="button"></button></div></div>
+    <div id="pmMove">
+      <h4>Goes to</h4>
+      <div class="pmRow"><button id="pmBefore" type="button"></button><button id="pmAfter" type="button"></button></div>
+      <div class="pmRow"><button id="pmOwn" type="button">Its own step</button><span class="pmTo"><label for="pmNo">step</label><input id="pmNo" type="number" min="1" step="1" inputmode="numeric"><button id="pmTo" type="button">Move</button></span></div>
+    </div>
+    <div id="pmWay">
+      <h4>Comes in <span id="pmNow"></span></h4>
+      <div class="pmRow"><button id="pmFlip" type="button">From the other side</button><button id="pmTurn" type="button"></button></div>
+      <div class="pmRow"><button id="pmAppear" type="button">Just appears</button><span class="pmTo"><label for="pmFar">from</label><input id="pmFar" type="number" min="1" max="2000" step="5" inputmode="numeric"><span>mm away</span></span></div>
+    </div>
+    <button id="pmTell" type="button" class="link">Write a remark about this part</button>
+  </div>
+  <div id="dragTag" hidden></div>
+  <div id="dropLine" hidden></div>
+  <div id="live" class="sr" aria-live="polite"></div>
+</div>
+<script type="module" src="player.js"></script>
+</body>
+</html>

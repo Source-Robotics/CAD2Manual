@@ -1,0 +1,17 @@
+# the same line ends for everybody; git finds out by itself what is text
+* text=auto eol=lf
+
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.png binary
+*.jpg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.pdf binary
+*.mp4 binary
+*.glb binary
+*.step binary
+*.stp binary

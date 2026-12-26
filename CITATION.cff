@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use CAD2Manual in your work, please cite it as below."
+title: "CAD2Manual: step-by-step 3D assembly instructions from a CAD assembly"
+type: software
+authors:
+  - name: Source Robotics
+    website: https://source-robotics.com
+  - given-names: Petar
+    family-names: Crnjak
+abstract: "A tool that reads a SolidWorks assembly or a STEP file, plans the order in which the parts go together by geometry, and makes an interactive 3D manual for the browser, a video and a printable PDF. A person reviews the plan and corrects it with rules."
+repository-code: https://github.com/Source-Robotics/CAD2Manual
+license: GPL-3.0-only
+keywords:
+  - assembly instructions
+  - assembly planning
+  - CAD
+  - STEP
+  - SolidWorks
+  - robotics
+  - documentation
