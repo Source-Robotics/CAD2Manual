@@ -652,5 +652,103 @@ c, o = run(w)
 check("... also through the whole tool: the added part is measured as it is, not as its hull", c == 0 and "hull" not in o
       and pm.solid_of(*load(w)[0].unit_mesh("cube-1"))[1] is None, (c, o))
 
+# ---------------------------------------------------------------- colour
+w = fresh("colour")
+M0 = load(w)[0]
+of_mesh = {}
+for u in M0.parts["units"]:
+    of_mesh.setdefault(u["mesh"], []).append(u["id"])
+TWIN = next(ids for ids in of_mesh.values() if len(ids) > 1)     # two parts that share one mesh in the file
+OTHER = next(u["id"] for u in M0.parts["units"] if u["id"] not in TWIN and M0.colour({"like": u["id"]}, "t") != M0.colour({"like": TWIN[0]}, "t"))
+
+
+def paint_of(m, uid):
+    return [m.gltf["materials"][p["material"]]["pbrMetallicRoughness"]["baseColorFactor"] for p in m.gltf["meshes"][m.item(uid)["n"]["mesh"]]["primitives"]]
+
+
+base = state(w)
+put(w, [{"fix": "colour", "unit": TWIN[0], "colour": "#ff8000", "why": "test"}])
+c, o = run(w)
+M2 = load(w)[0]
+check("a part in a new colour: exit 0, all of it has the colour", c == 0 and all(np.allclose(k, [1.0, 0.2159, 0.0, 1.0], atol=1e-3) for k in paint_of(M2, TWIN[0])), (c, o, paint_of(M2, TWIN[0])))
+check("... a part that shares its mesh keeps its own colour", paint_of(M2, TWIN[1]) == paint_of(M0, TWIN[1]) and M2.item(TWIN[0])["u"]["mesh"] == M2.item(TWIN[0])["n"]["mesh"])
+check("... its shape and place are the same", np.allclose(M2.world_points(TWIN[0]), M0.world_points(TWIN[0]), atol=1e-9) and len(M2.ids()) == len(M0.ids()))
+sm = state(w)
+c, o = run(w)
+check("... run twice: the same bytes", c == 0 and state(w) == sm, o)
+put(w, [{"fix": "colour", "units": TWIN[:2], "colour": {"like": OTHER}, "why": "test"}])
+c, o = run(w)
+M2 = load(w)[0]
+check("two parts like another one", c == 0 and all(k == M0.colour({"like": OTHER}, "t") for t in TWIN[:2] for k in paint_of(M2, t)) and paint_of(M2, OTHER) == paint_of(M0, OTHER), (c, o))
+put(w, [{"fix": "colour", "unit": TWIN[0], "colour": "#ff8000", "why": "test"}, {"fix": "move", "units": TWIN[:1], "shift": {"vector": [0, 0, 1]}, "why": "test"}])
+c, o = run(w)
+M2 = load(w)[0]
+check("painted and then moved", c == 0 and np.allclose(M2.world_points(TWIN[0]), M0.world_points(TWIN[0]) + [0, 0, 1], atol=1e-3) and np.allclose(paint_of(M2, TWIN[0])[0][:2], [1.0, 0.2159], atol=1e-3), (c, o))
+sm = state(w)
+for name, fx in (("no colour", {"unit": TWIN[0]}), ("a colour that is a word", {"unit": TWIN[0], "colour": "red"}), ("like a part that is not there", {"unit": TWIN[0], "colour": {"like": "nothing-1"}}),
+                 ("a part that is not there", {"unit": "nothing-1", "colour": "#ff8000"}), ("no part at all", {"colour": "#ff8000"})):
+    put(w, [dict(fx, fix="colour", why="test")])
+    c, o = run(w)
+    check("refused with exit 2, nothing written: colour, " + name, c == 2 and state(w) == sm and "NOTHING WAS WRITTEN" in o and "Traceback" not in o, (c, o))
+c, o = run(w, "--undo")
+check("--undo brings the colours back", c == 0 and model_only(state(w)) == model_only(base), (c, o))
+
+# ---------------------------------------------------------------- join
+w = fresh("join")
+M0, glb0 = load(w)
+base = state(w)
+GROUP = next((g for g in M0.parts["groups"] if len(g["members"]) > 1), None)
+PIECES = list(GROUP["members"]) if GROUP else [u["id"] for u in M0.parts["units"][:3]]
+JOIN = {"fix": "join", "units": PIECES, "id": "finished_tool-1", "file": "finished_tool", "kind": "device", "why": "test"}
+
+
+def tris(m, uids):
+    """The triangles of units in the world with their colours, in no order: {(corners, colour)}."""
+    out = {}
+    for uid in uids:
+        mat = m.matrix(uid)
+        for p, n, t, k in m.primitives(m.item(uid)["u"]["mesh"]):
+            q = np.round(p @ mat[:3, :3].T + mat[:3, 3], 2) + 0.0
+            colour = tuple(m.gltf["materials"][k]["pbrMetallicRoughness"]["baseColorFactor"])
+            for c in q[t]:
+                key = (tuple(np.round(c.mean(0), 1) + 0.0), colour)
+                out[key] = out.get(key, 0) + 1
+    return out
+
+
+put(w, [JOIN])
+c, o = run(w)
+M2, glb2 = load(w)
+u = M2.item("finished_tool-1")["u"] if c == 0 else {}
+check("parts joined into one: exit 0, one unit in their place", c == 0 and len(M2.ids()) == len(M0.ids()) - len(PIECES) + 1 and not set(PIECES) & set(M2.ids())
+      and M2.ids().index("finished_tool-1") == min(M0.ids().index(x) for x in PIECES), (c, o))
+check("... it holds every triangle of its parts, in their colours and places", u["triangles"] == sum(M0.item(x)["u"]["triangles"] for x in PIECES)
+      and sum(tris(M2, ["finished_tool-1"]).values()) == sum(tris(M0, PIECES).values())
+      and len(set(tris(M2, ["finished_tool-1"])) ^ set(tris(M0, PIECES))) <= 0.02 * len(tris(M0, PIECES)), u)
+lo, hi = np.min([M0.item(x)["u"]["box"][0] for x in PIECES], 0), np.max([M0.item(x)["u"]["box"][1] for x in PIECES], 0)
+check("... its box is the box of all of them", np.allclose(u["box"], [lo, hi], atol=1e-3), (u["box"], lo, hi))
+check("... every other part is as it was", all(np.array_equal(M2.unit_mesh(x)[0], M0.unit_mesh(x)[0]) and np.array_equal(M2.unit_mesh(x)[1], M0.unit_mesh(x)[1])
+      and paint_of(M2, x) == paint_of(M0, x) and M2.item(x)["u"]["matrix"] == M0.item(x)["u"]["matrix"] for x in M2.ids() if x != "finished_tool-1"))
+check("... the file holds no mesh that nobody uses", {it["u"]["mesh"] for it in M2.items} == set(range(len(M2.gltf["meshes"])))
+      and M2.gltf["buffers"][0]["byteLength"] == len(M2.binc) and all(it["u"]["mesh"] == it["n"]["mesh"] for it in M2.items))
+gone = {x["id"]: x for x in M2.parts["omitted"]}
+check("... its parts are listed as joined, a group that lost all its members is gone", all(gone[x]["why"] == "joined into finished_tool-1" and gone[x]["by"] == "model_fixes" for x in PIECES)
+      and all(g["members"] for g in M2.parts["groups"]) and (not GROUP or GROUP["id"] not in [g["id"] for g in M2.parts["groups"]]))
+sm = state(w)
+c, o = run(w)
+check("... run twice: the same bytes", c == 0 and state(w) == sm, o)
+put(w, [{"fix": "move", "units": PIECES[:1], "shift": {"vector": [0, 0, 1]}, "why": "test"}, JOIN, {"fix": "move", "units": ["finished_tool-1"], "shift": {"vector": [5, 0, 0]}, "why": "test"}])
+c, o = run(w)
+hi1 = np.max([np.array(M0.item(x)["u"]["box"][1]) + ([0, 0, 1] if x == PIECES[0] else [0, 0, 0]) for x in PIECES], 0) + [5, 0, 0]
+check("... a part moved before it is joined, and the whole moved after", c == 0 and np.allclose(load(w)[0].item("finished_tool-1")["u"]["box"][1], hi1, atol=1e-3), (c, o))
+sm = state(w)
+for name, fx in (("one part only", dict(JOIN, units=PIECES[:1])), ("a part that is not there", dict(JOIN, units=PIECES[:1] + ["nothing-1"])), ("the same part twice", dict(JOIN, units=PIECES[:1] * 2)),
+                 ("an id that is taken", dict(JOIN, id=M0.ids()[-1])), ("an id without a number", dict(JOIN, id="finished")), ("no file name", {k: v for k, v in JOIN.items() if k != "file"})):
+    put(w, [fx])
+    c, o = run(w)
+    check("refused with exit 2, nothing written: join, " + name, c == 2 and state(w) == sm and "NOTHING WAS WRITTEN" in o and "Traceback" not in o, (c, o))
+c, o = run(w, "--undo")
+check("--undo brings the parts back", c == 0 and model_only(state(w)) == model_only(base), (c, o))
+
 print("\n%d ok, %d failed" % (OK, BAD))
 sys.exit(1 if BAD else 0)

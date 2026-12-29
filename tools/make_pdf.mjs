@@ -7,7 +7,7 @@
 //     --paper <name>     A4 or Letter                                                     (default A4)
 //     --chapter <id>     only one chapter: a short piece
 //     --only <list>      only these steps: ids, numbers from 1, ranges, e.g. "base-020,5,8-12"
-//     --title <text>     the manual's title                                               (default: from the model's name)
+//     --title <text>     the manual's title                     (default: "title" of the steps file, else from the model's name)
 //     --name <text>      base name of the files written                                   (default manual)
 //     --final            print no "proposal" marks and no open doubts, whatever the steps file says
 //     --compact          a second layout: small steps in two columns, without the step texts
@@ -45,7 +45,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer, listen, buildPlayer } from '../player/serve.mjs';
-import { launch } from './browser.mjs';
+import { launch, pictureData } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.resolve(here, '..');
@@ -104,7 +104,7 @@ const cacheDir = path.join(outDir, 'cache');
 const FINAL = !!o.final, COMPACT = !!o.compact;
 
 // ------------------------------------------------------------------ the steps file, the model, the plan
-const { buildPlan, evaluate, makeState, partsList, chapterNeeds, seriousFlags, optionalOf } = await import(pathToFileURL(path.join(project, 'player', 'src', 'plan.js')).href);
+const { buildPlan, evaluate, makeState, partsList, chapterNeeds, seriousFlags, optionalOf, linksOf, cableUnits } = await import(pathToFileURL(path.join(project, 'player', 'src', 'plan.js')).href);
 const { partName, kindName, toolName, subAssembly } = await import(pathToFileURL(path.join(project, 'player', 'src', 'names.js')).href);
 
 function readJson(file, what) {
@@ -126,6 +126,7 @@ const units = parts.units.map((u, index) => {
   if (!u || typeof u.id !== 'string' || !Array.isArray(u.box) || !Array.isArray(u.centre)) die(`${partsPath}: unit ${index + 1} has no id, box or centre`);
   return { index, id: u.id, file: u.file || u.id, kind: u.kind || 'part', box: u.box, centre: u.centre, info: u };
 });
+units.push(...cableUnits(doc, units.length));                  // the page draws the cables too: both count the same rows
 const plan = buildPlan(doc, units, parts.mates || []);
 {
   const bad = plan.problems.filter((p) => p.level === 'error');
@@ -230,7 +231,7 @@ const playerJs = path.join(project, 'player', 'dist', 'player.js');
   const why = buildPlayer((m) => console.error('make_pdf: ' + m));
   if (why) die(why);
 }
-const baseSig = () => sha([CAPTURE_VERSION, SS, DSF, TONE, STAGE_BG, fileSig(glbPath), fileSig(partsPath), sha(fs.readFileSync(playerJs))]);
+const baseSig = () => sha([CAPTURE_VERSION, SS, DSF, TONE, STAGE_BG, fileSig(glbPath), fileSig(partsPath), sha(fs.readFileSync(playerJs)), doc.cables || []]);
 let SIG = baseSig();
 
 const idsOf = (list) => list.map((ui) => units[ui].id);
@@ -242,7 +243,7 @@ function want(job) { if (!pictures.has(job.file)) pictures.set(job.file, job); r
 function stepPicture(i, t, half) {
   const s = plan.steps[i];
   const key = sha([SIG, 'step', t, half ? 'half' : 'full', STEP_VIEW, s.src.camera || null, idsOf(s.home).sort(),
-    s.entries.map((e) => [idsOf(e.units), e.from, e.motion, e.spin, e.relisted, !!e.fromStart]), s.labels.map((l) => [idsOf(l.units), l.text]), s.names.map((g) => [g.chapter, g.text])]).slice(0, 20);
+    s.entries.map((e) => [idsOf(e.units), e.from, e.motion, e.spin, e.relisted, !!e.fromStart, ...(e.via.length ? [e.via] : []), ...(e.beats ? [e.beats] : [])]), s.labels.map((l) => [idsOf(l.units), l.text]), s.names.map((g) => [g.chapter, g.text])]).slice(0, 20);
   return want({ kind: 'step', file: `${half ? 'result' : 'step'}_${key}.png`, i, t, half });
 }
 function setPicture(unitIdx, view, what) {
@@ -279,7 +280,7 @@ function describe() {
       result: !COMPACT && travels && bigPart ? stepPicture(i, 'end', true) : null,     // the compact layout has no room for it
       proposed: !FINAL && !approved,
       doubts: FINAL || approved ? [] : seriousFlags(src),
-      tools: (src.tools || []).slice(), notes: (src.notes || []).filter((n) => n && n.text),
+      tools: (src.tools || []).slice(), notes: (src.notes || []).filter((n) => n && n.text), photos: (src.pictures || []).filter((p) => p && p.file), links: linksOf(src),
     };
   });
   const broughtIn = new Set();                                 // chapters whose finished work a later step mounts as one piece
@@ -473,7 +474,8 @@ async function capturePictures(browser, url) {
   if (stepJobs.length) {
     const { ctx, page } = await openPage(STEP_VIEW, `${stepsQuery}&ss=${SS}`, DSF);
     const info = await page.evaluate(() => window.__player.info());
-    if (info.units !== units.length) warnings.push(`the model has ${info.units} units, parts.json lists ${units.length}`);
+    const inFile = units.filter((u) => !u.cable).length;                 // cables are drawn, not in the model
+    if (info.units !== inFile) warnings.push(`the model has ${info.units} units, parts.json lists ${inFile}`);
     if (/swiftshader|software|llvmpipe|basic render/i.test(info.gpu)) warnings.push('WebGL ran in software: ' + info.gpu);
     const all = await page.evaluate(() => window.__player.steps());
     if (all.length !== N) throw new Error(`the player reads ${all.length} steps from the steps file, this tool ${N}`);
@@ -493,10 +495,13 @@ async function capturePictures(browser, url) {
   const setJobs = todo.filter((j) => j.kind === 'set');
   if (setJobs.length) {
     const dir = setDir();
-    const sets = { version: 1, model: doc.model || 'model/model.glb', chapters: [], steps: [] };
+    const sets = { version: 1, model: doc.model || 'model/model.glb', chapters: [], steps: [], cables: [] };
     setJobs.forEach((job, k) => {
+      const laid = (doc.cables || []).filter((c) => job.ids.includes('cable:' + c.id)).map((c) => ({ id: `${k}/${c.id}`, name: c.name, d: c.d, colour: c.colour, on: c.on, points: c.points }));
+      const parts = job.ids.filter((id) => !id.startsWith('cable:'));
+      sets.cables.push(...laid);
       sets.chapters.push({ id: `a${k}`, title: '', context: [] }, { id: `b${k}`, title: '', context: [`a${k}`] });
-      sets.steps.push({ id: `a${k}`, chapter: `a${k}`, title: '', text: '', parts: [{ units: job.ids, from: [0, 0, 0], motion: 'appear', spin: false }], camera: { dir, fit: null }, status: 'approved', flags: [] });
+      sets.steps.push({ id: `a${k}`, chapter: `a${k}`, title: '', text: '', parts: parts.length ? [{ units: parts, from: [0, 0, 0], motion: 'appear', spin: false }] : [], ...(laid.length ? { cables: laid.map((c) => c.id) } : {}), camera: { dir, fit: null }, status: 'approved', flags: [] });
       sets.steps.push({ id: `b${k}`, chapter: `b${k}`, title: '', text: '', parts: [], camera: { dir, fit: null }, status: 'approved', flags: [] });
     });
     const name = '__print_sets.json';
@@ -547,6 +552,10 @@ async function capturePictures(browser, url) {
 // ------------------------------------------------------------------ the HTML
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+/** One of the owner's own pictures, whole, inside the page: the folder of the manual stays out of the file. */
+function photo(p) {
+  return `<figure><img data-file="${esc(p.file)}" src="${pictureData(stepsPath, p.file)}" alt="${esc(p.text || '')}">${p.text ? `<figcaption>${esc(p.text)}</figcaption>` : ''}</figure>`;
+}
 const img = (file, alt) => `<img src="cache/${file}" alt="${esc(alt || '')}">`;
 const pad2 = (n) => String(n).padStart(2, '0');
 const dateOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -555,9 +564,10 @@ function modelName() {
   const src = typeof parts.source === 'string' ? parts.source.split(/[\\/]/).pop().replace(/\.[a-z0-9]+$/i, '').trim() : '';
   return src || path.basename(data);
 }
-const TITLE = o.title || (() => { const n = modelName(); return /assembly$/i.test(n) ? n + ' manual' : n + ' assembly manual'; })();
+const NAME = o.title || (typeof doc.title === 'string' && doc.title.trim()) || '';
+const TITLE = NAME || (() => { const n = modelName(); return /assembly$/i.test(n) ? n + ' manual' : n + ' assembly manual'; })();
 // On the cover the line above the title says "Assembly manual" already: the title there is the name alone.
-const COVER_TITLE = o.title || modelName().replace(/[\s_-]+assembly$/i, '').trim() || TITLE;
+const COVER_TITLE = NAME || modelName().replace(/[\s_-]+assembly$/i, '').trim() || TITLE;
 
 function rowHtml(r, extra = '') {
   return `<div class="row">${img(r.thumb, '')}<span class="qty">${r.count}&nbsp;\u00d7</span><span class="nm">${esc(r.name)}${r.kind || extra ? `<small>${esc(r.kind || '')}${extra}</small>` : ''}</span></div>`;
@@ -680,13 +690,14 @@ function stepHtml(s) {
     s.result ? `<div class="res"><div class="lbl">Result</div><div class="result">${img(s.result, `Step ${s.n}: the result`)}</div></div>` : '',
   ].filter(Boolean);
   return `<article class="step${s.action ? ' action' : ''}" id="${s.id}" data-step="${esc(src.id)}">
-  <div class="head"><div class="num">${s.n}</div><div><h2>${esc(src.title || src.id)}</h2>${s.optional !== null ? `<p class="optional"><b>Optional</b>${esc(s.optional)}</p>` : ''}${src.text ? `<p class="text">${esc(src.text)}</p>` : ''}</div>${s.proposed && (!COMPACT || !pic) ? '<div class="mark">Proposed, not checked yet</div>' : ''}</div>
+  <div class="head"><div class="num">${s.n}</div><div><h2>${esc(src.title || src.id)}</h2>${s.optional !== null ? `<p class="optional"><b>Optional</b>${esc(s.optional)}</p>` : ''}${src.text ? `<p class="text">${esc(src.text)}</p>` : ''}${s.links.map((x) => `<p class="link"><a href="${esc(x.url)}">${esc(x.text)}</a>${x.text === x.address ? '' : `: ${esc(x.address)}`}</p>`).join('')}</div>${s.proposed && (!COMPACT || !pic) ? '<div class="mark">Proposed, not checked yet</div>' : ''}</div>
   ${pic || side.length ? `<div class="main${pic ? '' : ' nopic'}">
     ${pic}
     ${side.length ? `<div class="side">
       ${side.join('\n      ')}
     </div>` : ''}
   </div>` : ''}
+  ${s.photos.length ? `<div class="photos">${s.photos.map(photo).join('')}</div>` : ''}
   ${notes.length ? `<ul class="notes">${notes.join('')}</ul>` : ''}
 </article>`;
 }
@@ -722,8 +733,10 @@ try {
   await page.emulateMedia({ media: 'print' });
   await page.goto(pathToFileURL(htmlPath).href, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready.then(() => true));
-  const broken = await page.evaluate(() => [...document.images].filter((i) => !(i.complete && i.naturalWidth > 0)).map((i) => i.getAttribute('src')));
+  const broken = await page.evaluate(() => [...document.images].filter((i) => !(i.complete && i.naturalWidth > 0)).map((i) => i.dataset.file || i.getAttribute('src')));
   if (broken.length) throw new Error(`${broken.length} pictures did not load: ${broken.slice(0, 5).join(', ')}`);
+  // the owner's own pictures are never printed larger than their pixels allow: 200 dots per inch
+  await page.evaluate(() => { for (const i of document.querySelectorAll('.photos img')) i.style.maxWidth = `min(100%, ${(i.naturalWidth * 25.4 / 201).toFixed(2)}mm)`; });
   const lay = await page.evaluate(() => window.paginate(window.__meta));
   if (pageErrors.length) throw new Error('the layout page reported errors:\n  ' + pageErrors.join('\n  '));
   if (lay.tall.length) warnings.push(`${lay.tall.length} block(s) are taller than a page and are cut: ${lay.tall.join(', ')}`);

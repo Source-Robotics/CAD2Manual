@@ -25,6 +25,17 @@ window.paginate = function paginate(meta) {
   const tall = [];
   let page = null;
 
+  /** A step with many photos: they get smaller until the step fits on a page. What it says is never cut for them. */
+  function smallerPhotos(block, fits) {
+    const photos = [...block.querySelectorAll('.photos figure')];
+    for (const mm of photos.length ? [42, 34, 27, 21, 16] : []) {
+      for (const f of photos) { f.style.maxWidth = `${mm * 1.6}mm`; f.querySelector('img').style.maxHeight = `${mm}mm`; }
+      if (fits()) return true;
+    }
+    for (const c of photos.length ? block.querySelectorAll('.photos figcaption') : []) Object.assign(c.style, { fontSize: '6pt', display: '-webkit-box', webkitBoxOrient: 'vertical', webkitLineClamp: '2', overflow: 'hidden' });
+    return photos.length > 0 && fits();
+  }
+
   function newPage(head, bare) {
     const el = make('section', 'page' + (bare ? ' bare' : ''));
     const n = pages.length + 1;
@@ -103,6 +114,7 @@ window.paginate = function paginate(meta) {
           col.append(blocks[k]);
           if (col.getBoundingClientRect().height <= avail + 0.5) { k++; continue; }
           const alone = fresh && c === 0 && [...col.children].slice(0, -1).every((b) => b.dataset.keep === 'next');
+          if (alone && smallerPhotos(blocks[k], () => col.getBoundingClientRect().height <= avail + 0.5)) { k++; continue; }
           if (alone) { tall.push(blocks[k].id || blocks[k].className); k++; break; }      // taller than a page: it stays, and is reported
           blocks[k].remove();
           while (col.lastElementChild && col.lastElementChild.dataset.keep === 'next') { col.lastElementChild.remove(); k--; }

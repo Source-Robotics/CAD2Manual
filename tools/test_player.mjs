@@ -9,6 +9,8 @@
 // read. The manual the test plays is a small one of its own, 14 steps cut out of that model (tests/example.mjs:
 // sampleManual), so that every check knows what must be on the screen, whatever the model is.
 // Exit code 1 if a check fails. --shots keeps screenshots of the states it visits.
+import { wayLeft, buildPlan, makeState, evaluate, partsList } from '../player/src/plan.js';
+import { modelOf } from '../player/src/edit.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -156,7 +158,7 @@ try {
   await page.mouse.click(box.x + spot.x, box.y + spot.y);
   await page.waitForTimeout(100);
   const picked = await page.locator('#pickInfo').isVisible() ? await txt(page, '#pickInfo') : '(nothing)';
-  ok('click on the model names the part under the pointer', picked.includes(spot.id), `${spot.id} -> "${picked}"`);
+  ok('click on the model names the part under the pointer', picked.includes(NAMES.get(spot.id)), `${spot.id} -> "${picked}"`);
   await page.mouse.click(box.x + 8, box.y + box.height - 8);
   ok('click on the background clears it', !(await page.locator('#pickInfo').isVisible()));
   ok('reader: no review panel', !(await page.locator('#review').isVisible()) && !(await page.locator('#rvBar').isVisible()));
@@ -165,6 +167,95 @@ try {
   await page.keyboard.press('Escape');
   ok('Escape closes the card and the step plays', (await st(page)).card === null && (await st(page)).playing === true);
   await page.close();
+
+  // ---------------------------------------------------------------- the owner's own pictures of a step, and web pages it names
+  const pics = structuredClone(sample);
+  const withPics = pics.steps.find((s) => s.id === 'base-020'), onePic = pics.steps.find((s) => s.id === 'base-030');
+  withPics.pictures = [{ file: 'pictures/a joint.png', text: 'The solder joint' }, { file: 'pictures/not there.jpg', text: 'Gone' }, { file: 'pictures/deep/two.png', text: '' }, { file: '//example.invalid/x.png', text: 'Elsewhere' }, { file: 'pictures/../../steps.json', text: 'Above' }];
+  onePic.pictures = [{ file: 'pictures/deep/two.png', text: 'Only one' }];
+  withPics.links = [{ url: 'https://example.com/driver?a=1&b=2', text: 'Set up the driver' }, { url: 'http://example.com/plain/' }, { url: 'javascript:alert(1)', text: 'A script' }, { url: 'example.com', text: 'No scheme' }, { url: 'https://example.com/a b', text: 'A space' }, 'https://example.com'];
+  fs.writeFileSync(path.join(data, 'steps.pics.json'), JSON.stringify(pics, null, 2) + '\n');
+  fs.mkdirSync(path.join(data, 'pictures', 'deep'), { recursive: true });
+  const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8Dwn4EIAAAyCgN9T6lEAAAAAElFTkSuQmCC', 'base64');
+  for (const f of ['a joint.png', 'deep/two.png']) fs.writeFileSync(path.join(data, 'pictures', ...f.split('/')), dot);
+  const errorsPics = errors.length;
+  page = await open('#step=base-020', undefined, undefined, 'steps.pics.json');
+  await settled(page);
+  await page.waitForFunction(() => document.querySelector('#photos .gone'));
+  const loaded = await page.evaluate(() => [...document.querySelectorAll('#photos img')].map((i) => i.complete && i.naturalWidth > 0));
+  const shownPics = await page.locator('#photos li').allTextContents();
+  ok('pictures: shown with their texts, from a name with a space and from a folder below', loaded.join() === 'true,true' && shownPics[0] === 'The solder joint' && shownPics[2] === '', JSON.stringify([loaded, shownPics]));
+  ok('pictures: a missing one is named', shownPics[1] === 'This picture is missing: pictures/not there.jpg', shownPics[1]);
+  ok('pictures: tools get them too', (await page.evaluate(() => window.__player.describe(window.__player.state().step).pictures.map((p) => p.file))).join('|') === withPics.pictures.slice(0, 3).map((p) => p.file).join('|'));
+  ok('pictures: a name that leads out of the folder is no picture', shownPics.length === 3, String(shownPics.length));
+  const links = await page.locator('#links a').evaluateAll((l) => l.map((a) => [a.textContent, a.getAttribute('href'), a.target, a.rel, a.title]));
+  ok('links: a web page opens beside the manual; what is no web address is no link', await page.locator('#links').isVisible() && JSON.stringify(links) === JSON.stringify([['Set up the driver', 'https://example.com/driver?a=1&b=2', '_blank', 'noopener', 'example.com/driver?a=1&b=2'], ['example.com/plain', 'http://example.com/plain/', '_blank', 'noopener', 'example.com/plain']]), JSON.stringify(links));
+  const told = await page.evaluate(() => { const P = window.__player, i = P.state().step; return [P.describe(i).links, P.steps()[i].words.links, P.describe(i + 1).links, P.steps()[i + 1].words.links]; });
+  ok('links: tools get them too, and count them as words to read', JSON.stringify(told) === JSON.stringify([[{ url: 'https://example.com/driver?a=1&b=2', text: 'Set up the driver', address: 'example.com/driver?a=1&b=2' }, { url: 'http://example.com/plain/', text: 'example.com/plain', address: 'example.com/plain' }], 7, [], 0]), JSON.stringify(told));
+  await page.screenshot({ path: path.join(out, 'own_pictures.png') });
+  ok('pictures: nothing lies over the page before a click', !(await page.locator('#photoView').isVisible()));
+  await page.locator('#photos button').first().click();
+  ok('pictures: a click shows it large, with its text', await page.locator('#photoView').isVisible() && (await txt(page, '#pvText')) === 'The solder joint' && await page.evaluate(() => document.activeElement.id) === 'pvClose');
+  await page.screenshot({ path: path.join(out, 'own_picture_large.png') });
+  await page.keyboard.press('ArrowLeft');
+  ok('pictures: the arrow keys turn to the other pictures, not to another step', (await st(page)).id === 'base-020' && (await page.locator('#pvImg').getAttribute('src')).endsWith('deep/two.png'));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  ok('pictures: Tab stays on its buttons', await page.evaluate(() => !!document.activeElement.closest('#photoView')));
+  await page.keyboard.press('Escape');
+  ok('pictures: Escape closes it, the focus goes back', !(await page.locator('#photoView').isVisible()) && await page.evaluate(() => !!document.activeElement.closest('#photos')));
+  await page.locator('#photos button').first().click();
+  await page.mouse.click(300, 200);
+  ok('pictures: a click beside the picture closes it', !(await page.locator('#photoView').isVisible()));
+  await page.keyboard.press('ArrowRight');
+  await settled(page);
+  await page.locator('#photos button').first().click();
+  ok('pictures: a step with one picture has no buttons to turn', (await st(page)).id === 'base-030' && !(await page.locator('#pvPrev').isVisible()) && !(await page.locator('#pvNext').isVisible()) && (await txt(page, '#pvText')) === 'Only one');
+  await page.click('#pvClose');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await settled(page);
+  ok('pictures: a step without any shows none', (await st(page)).id === 'base-010' && !(await page.locator('#photos').isVisible()));
+  ok('links: nor does a step without links', !(await page.locator('#links').isVisible()) && (await page.locator('#links a').count()) === 0);
+  await page.context().close();
+  // a step with nothing to show in 3D: its first picture takes that place, the others stay in the panel
+  const prep = structuredClone(sample);
+  prep.chapters.unshift({ id: 'prep', title: 'Before you start', context: [] });
+  prep.steps.unshift(...[[['a joint.png', 'deep/two.png'], 'prep-010'], [['not there.jpg'], 'prep-020'], [[], 'prep-030']].map(([files, id]) => ({ id, chapter: 'prep', title: 'Print the parts', text: 'All of them.', parts: [], camera: { dir: [1, 1, 1], fit: null }, tools: [], notes: [], status: 'proposed', flags: [], pictures: files.map((x) => ({ file: 'pictures/' + x, text: x })) })));
+  fs.writeFileSync(path.join(data, 'steps.prep.json'), JSON.stringify(prep, null, 2) + '\n');
+  page = await open('#step=prep-010', undefined, undefined, 'steps.prep.json');
+  await page.waitForFunction(() => { const i = document.querySelector('#stagePhoto img'); return i.complete && i.naturalWidth > 0; });
+  ok('a step with nothing in 3D shows its first picture there, the others in the panel', await page.locator('#stagePhoto').isVisible() && (await txt(page, '#stagePhoto span')) === 'a joint.png' && (await page.locator('#photos li').allTextContents()).join() === 'deep/two.png');
+  await page.click('#stagePhoto');
+  ok('a click on it shows it large, and the arrows turn to the others', (await txt(page, '#pvText')) === 'a joint.png' && await page.locator('#pvNext').isVisible());
+  await page.click('#pvNext');
+  ok('the second one of that step is the one in the panel', (await txt(page, '#pvText')) === 'deep/two.png');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('#photos .gone'));
+  ok('a picture that is missing is named in the panel, and nothing broken is left in the 3D area', (await st(page)).id === 'prep-020' && !(await page.locator('#stagePhoto').isVisible()));
+  await page.keyboard.press('ArrowRight');
+  ok('without a picture there is none', (await st(page)).id === 'prep-030' && !(await page.locator('#stagePhoto').isVisible()));
+  await page.keyboard.press('ArrowRight');
+  await settled(page);
+  ok('a step with parts shows the parts', (await st(page)).chapter !== 'prep' && !(await page.locator('#stagePhoto').isVisible()));
+  await page.context().close();
+  const phonePics = await open('#step=base-020', { width: 390, height: 844 }, { isMobile: true, hasTouch: true }, 'steps.pics.json');
+  await settled(phonePics);
+  await phonePics.locator('#photos button').first().scrollIntoViewIfNeeded();
+  await phonePics.locator('#photos button').first().tap();
+  const wide = await phonePics.evaluate(() => { const b = document.querySelector('#photoView').getBoundingClientRect(); return { w: b.width, h: b.height, page: document.documentElement.scrollWidth }; });
+  ok('pictures: on a phone the large one covers the screen and nothing is wider than it', wide.w === 390 && wide.h >= 800 && wide.page <= 390, JSON.stringify(wide));
+  await phonePics.locator('#pvClose').tap();
+  await phonePics.evaluate(() => { document.querySelector('#panelScroll').scrollTop = 1e6; });
+  const low = await phonePics.evaluate(() => document.querySelector('#panelScroll').scrollTop);
+  await phonePics.locator('#next').tap();
+  const high = await phonePics.evaluate(() => { const p = document.querySelector('#panelScroll'); return { at: p.scrollTop, whole: document.querySelector('#title').getBoundingClientRect().top >= p.getBoundingClientRect().top }; });
+  ok('on a phone the next step opens at its title, also after the text was scrolled', low > 20 && (await st(phonePics)).id === 'base-030' && high.at === 0 && high.whole, JSON.stringify({ low, ...high }));
+  await phonePics.context().close();
+  const loud = errors.splice(errorsPics);                 // the missing picture is asked for, and nothing else goes wrong
+  ok('pictures: no other error', loud.length > 0 && loud.every((e) => /404/.test(e)), loud.filter((e) => !/404/.test(e)).join(' | '));
 
   // ---------------------------------------------------------------- phone
   page = await open('#step=top-020', { width: 390, height: 844 }, { deviceScaleFactor: 3, isMobile: true, hasTouch: true });
@@ -198,6 +289,13 @@ try {
   await page.screenshot({ path: path.join(out, 'phone_landscape.png') });
   const nb3 = await page.locator('#next').boundingBox();
   ok('phone landscape: Next on screen', nb3.y + nb3.height <= 390 && nb3.x + nb3.width <= 844);
+  // a small phone on its side, and a tool with a long name
+  await page.setViewportSize({ width: 568, height: 320 });
+  const navRow = await page.evaluate(() => { const nav = document.querySelector('#nav').getBoundingClientRect(); return ['#prev', '#replay', '#next'].map((q) => { const b = document.querySelector(q), r = b.getBoundingClientRect(); return r.right <= nav.right + 0.5 && b.scrollWidth <= b.clientWidth && r.width >= 44; }); });
+  ok('small phone landscape: Back, Replay and Next fit into their row', navRow.every(Boolean), navRow.join());
+  const longTool = await page.evaluate(() => { const s = document.createElement('span'); s.textContent = 'cross-head screwdriver, shaft 2.5 mm or thinner, at least 40 mm long, magnetic tip'; document.querySelector('#tools').append(s);
+    const p = document.querySelector('#panelScroll'), r = { wide: p.scrollWidth - p.clientWidth, rows: Math.round(s.getBoundingClientRect().height) }; s.remove(); return r; });
+  ok('a tool with a long name wraps instead of running out of the panel', longTool.wide <= 0 && longTool.rows > 30, JSON.stringify(longTool));
   await page.close();
 
   // ---------------------------------------------------------------- review with the real server
@@ -264,6 +362,8 @@ try {
   const run = (script, args) => { const r = spawnSync(process.execPath, [path.join(project, script), ...args], { encoding: 'utf8', timeout: 240000 }); return { code: r.status, err: (r.stderr || '').trim(), out: (r.stdout || '').trim() }; };
   const noData = [run('player/serve.mjs', []), run('tools/capture.mjs', []), run('player/serve.mjs', ['--data', path.join(data, 'nothing-here')])];
   ok('server and capture tool: --data is required, the error is one clear line', noData.every((r) => r.code === 1 && r.out === '' && r.err.split('\n').length === 1) && /^serve: say which manual: --data/.test(noData[0].err) && /^capture: say which manual: --data/.test(noData[1].err) && /does not exist$/.test(noData[2].err), JSON.stringify(noData));
+  const odd = [['--step', '5'], ['--view=1,0,0'], ['5']].map((x) => run('tools/capture.mjs', ['--data', data, ...x]));
+  ok('capture tool: an option it does not know stops it with one line', odd.every((r) => r.code === 1 && r.out === '' && r.err.split('\n').length === 1) && /--only <number>/.test(odd[0].err) && /with a space/.test(odd[1].err) && /"5" is not an option/.test(odd[2].err), JSON.stringify(odd));
   const taken = run('player/serve.mjs', ['--data', data, '--steps', 'steps.sample.json', '--port', new URL(url).port]);
   const serveSrc = fs.readFileSync(path.join(project, 'player', 'serve.mjs'), 'utf8'), captureSrc = fs.readFileSync(path.join(project, 'tools', 'capture.mjs'), 'utf8');
   ok('server: a port that is taken is said in one line; the default port is 8130, and no tool picks a work folder by itself',
@@ -379,6 +479,43 @@ try {
   ok('a part that waits hidden behind the machine is shown through it from the start, and the machine is solid again at the end', hid.a[1] >= 1 && hid.a[2] >= 1 && hid.a[3] === 0, JSON.stringify(hid));
   ok('the same step with the part in plain sight stays as it was: nothing see-through', plain.a.join() === '0,0,0,0', JSON.stringify(plain));
   ok('see-through on the way in is a pure function of step and time: drawn twice, the same picture', hid.same && plain.same);
+  // a way in with corners: down beside its place, then over
+  {
+    const bent = structuredClone(sample), bentPart = stepOf(bent, 'base-030').parts[0], f = bentPart.from, reachOf = Math.hypot(...f);
+    const aside = Math.abs(f[0]) > 0.9 * reachOf ? [0, reachOf, 0] : [reachOf, 0, 0];
+    stepOf(bent, 'base-030').parts = [bentPart];
+    bentPart.via = [aside]; bentPart.from = f.map((x, k) => x + aside[k]);
+    writeJson('steps.bent.json', bent);
+    const turn = await open('&capture=1#step=base-030', { width: 480, height: 360 }, undefined, 'steps.bent.json');
+    const along = await turn.evaluate(() => {
+      const P = window.__player, s = P.steps().find((x) => x.id === 'base-030');
+      return [s.camEnd, s.camEnd + 0.75 * (s.moveEnd - s.camEnd), 1].map((t) => { const r = P.seek(s.index, t); return r.trails / Math.max(1, r.moving); });
+    });
+    ok('a way in with a corner: two lines to travel at the start, one behind the corner, none at its place', along.join() === '2,1,0', JSON.stringify(along));
+    const half = wayLeft({ from: bentPart.from, via: bentPart.via }, 0.5), start = wayLeft({ from: bentPart.from, via: bentPart.via }, 1), home = wayLeft({ from: bentPart.from, via: bentPart.via }, 0);
+    const near = (a, b) => a.every((x, k) => Math.abs(x - b[k]) < 1e-9);
+    ok('half way in the parts are at the corner, and the ends are the start and their place', near(half[0], aside) && near(start[0], bentPart.from) && start.length === 3 && near(home[0], [0, 0, 0]), JSON.stringify([start, half, home]));
+    ok('a straight way in is the start offset times what is left', near(wayLeft({ from: [0, 0, 40], via: [] }, 0.25)[0], [0, 0, 10]));
+    await turn.close();
+    // "with": two entries come in together, and the one without a corner waits at its place while the other settles
+    const pair = structuredClone(sample), step = stepOf(pair, 'base-030'), other = stepOf(pair, 'base-020'), up = aside.map((x) => 0.1 * x), len3 = (v) => Math.hypot(...v);
+    const units = [bentPart.units[0], other.parts[0].units[0]];
+    other.parts = [];
+    step.parts = [{ units: units.slice(1), from: f, motion: 'slide', spin: false }, { units: units.slice(0, 1), from: f.map((x, k) => x + up[k]), via: [up], motion: 'slide', spin: false, with: true }];
+    const M = modelOf(PARTS), planOf = (doc) => buildPlan(doc, M.units, M.mates), at = (plan, t) => { const s = plan.steps.find((x) => x.src.id === 'base-030'), st = makeState(M.units.length); evaluate(plan, s.index, s.timing.camEnd + t * (s.timing.moveEnd - s.timing.camEnd), st); return units.map((u) => [...st.offset.slice(plan.byId.get(u).index * 3, plan.byId.get(u).index * 3 + 3)]); };
+    const two = planOf(pair), beside = (t) => { const [held, ...rest] = at(two, t); return rest.map((r) => held.map((x, k) => x - r[k])); }, close = (a, b) => a.every((x, k) => Math.abs(x - b[k]) < 1e-3);
+    ok('two entries that come in together: side by side all the way in, one held beside its place', [0, 0.2, 0.4, 0.5].every((t) => beside(t).every((d) => close(d, up))), JSON.stringify([0, 0.2, 0.4, 0.5].map(beside)));
+    const late = at(two, 0.75), last = at(two, 1);
+    ok('then the one waits at its place while the other settles, and at the end both are home', late.slice(1).every((x) => close(x, [0, 0, 0])) && len3(late[0]) > 1e-3 && len3(late[0]) < len3(up) && last.every((x) => close(x, [0, 0, 0])), JSON.stringify([late, last]));
+    const s2 = two.steps.find((x) => x.src.id === 'base-030'); delete step.parts[1].with;
+    const s1 = planOf(pair).steps.find((x) => x.src.id === 'base-030');
+    const again = structuredClone(sample), moved = stepOf(again, 'base-030'), before = [stepOf(again, 'base-010'), stepOf(again, 'base-020')].map((x) => x.parts[0].units[0]);
+    moved.parts = before.map((u, k) => ({ units: [u], from: f, motion: 'slide', spin: false, ...(k ? { with: true } : {}) }));
+    const rowsOf = (doc) => { const p = planOf(doc); return partsList(p, p.steps.find((x) => x.src.id === 'base-030').index).map((r) => r.units.length); }, joined = rowsOf(again);
+    delete moved.parts[1].with;
+    ok('a finished piece that comes in as two entries together is one line of the parts list', joined.join() === '2' && rowsOf(again).join() === '1,1', JSON.stringify([joined, rowsOf(again)]));
+    ok('together they take one turn, without "with" two', s2.turns === 1 && s1.turns === 2 && s2.timing.duration < s1.timing.duration, JSON.stringify([s2.turns, s1.turns]));
+  }
   // very small arriving parts get a ring round them (found in grey print too); ordinary steps get none
   const far = structuredClone(sample);
   stepOf(far, 'base-030').camera = { ...(stepOf(far, 'base-030').camera || {}), zoom: 0.12 };      // the same part, seen from far away

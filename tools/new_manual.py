@@ -293,7 +293,6 @@ def run_stage(stage, work, doc, name=None, again="--go-on"):
     if stage == "extract" and doc["source"]["kind"] == "solidworks" and solidworks_runs():
         stop("SolidWorks is open. Save your work, close it, and give the command again with %s" % again, 1)
     log = os.path.join(work, "logs", stage + ".log")
-    os.makedirs(os.path.dirname(log), exist_ok=True)
     cmd = command(stage, work, doc)
     from_nothing = stage == "plan" and (steps_now(work) is None or "--fresh" in cmd)
     print("%s ..." % DOING[stage], end="", flush=True)
@@ -301,6 +300,7 @@ def run_stage(stage, work, doc, name=None, again="--go-on"):
     r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                        env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     secs = time.perf_counter() - t0
+    os.makedirs(os.path.dirname(log), exist_ok=True)
     with open(log, "w", encoding="utf-8") as f:
         f.write(" ".join(cmd) + "\n" + r.stdout)
     why = None

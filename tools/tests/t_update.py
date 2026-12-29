@@ -350,6 +350,58 @@ def turned(home, base):
     check(len(doc["steps"]) == n, "%d steps, %d before" % (len(doc["steps"]), n))
 
 
+def photos_and_paint(home, base):
+    """The owner's own pictures, the chosen view of a step and a painted part, over a new CAD that lies on its side."""
+    work = put(home, "tt", base)
+    os.makedirs(os.path.join(work, "pictures"))
+    with open(os.path.join(work, "pictures", "joint.jpg"), "wb") as f:
+        f.write(b"\xff\xd8\xff a photo")
+    rules, fixes = load(work, "review", "rules.json"), load(work, "review", "model_fixes.json")
+    rules["rules"].append({"rule": "step", "part": "Controller board-1", "warning": "Mind the pins.", "pictures": [{"file": "pictures/joint.jpg", "text": "The joint"}], "view": [0, 1, 0], "why": "x"})
+    fixes["fixes"] += [{"fix": "colour", "unit": "Turntable head-1/Spindle-1", "colour": "#ff8000", "why": "it is printed in orange"},
+                       {"fix": "colour", "units": ["Base plate-1"], "colour": {"like": "Turntable head-1/Spindle-1"}, "why": "as orange"}]
+    write(rules, work, "review", "rules.json")
+    write(fixes, work, "review", "model_fixes.json")
+    for tool in ("patch_model.py", "plan_steps.py"):
+        code, out = helpers.tool(os.path.join(helpers.TOOLS, tool), work)
+        check(code == 0, "%s: %s" % (tool, out[-1500:]))
+    was = sums(work)
+    t = run(work, draw(os.path.join(home, "v2.step"), place=mk.at(300, -20, 7, turn_x=90), names={"Spindle": "Axle"}), "--update")
+    parts, doc, _ = holds_together(work)
+    s = step_with(doc, "Controller board-1")
+    check(s.get("pictures") == [{"file": "pictures/joint.jpg", "text": "The joint"}] and ("warning", "Mind the pins.") in [(n["kind"], n["text"]) for n in s["notes"]], "the pictures of the step: %s" % s)
+    with open(os.path.join(work, "pictures", "joint.jpg"), "rb") as f:
+        check(f.read() == b"\xff\xd8\xff a photo", "the photo is another one")
+    check(np.allclose(load(work, "review", "rules.json")["rules"][-1]["view"], [0, 0, 1], atol=1e-6) and np.allclose(s["camera"]["dir"], [0, 0, 1], atol=1e-3), "the view: %s" % s["camera"])
+    now = load(work, "review", "model_fixes.json")["fixes"][-2:]
+    check(now[0]["unit"] == "Turntable head-1/Axle-1" and now[1]["colour"] == {"like": "Turntable head-1/Axle-1"}, "the painted parts: %s\n%s" % (now, t[-2500:]))
+    with open(os.path.join(work, "model", "model.glb"), "rb") as f:
+        m = pm.Model(parts, *pm.parse_glb(f.read()))
+    for u in ("Turntable head-1/Axle-1", "Base plate-1"):
+        check(np.allclose(m.colour({"like": u}, "t"), [1.0, 0.2159, 0.0, 1.0], atol=1e-3), "%s is not orange" % u)
+    run(work, "--back")
+    check(sums(work) == was, "--back")
+
+
+def paint_by_a_lost_part(home, base):
+    """A part is painted like another one that the new CAD does not have: it keeps the colour it had in the manual."""
+    lost, orange = "Washer DIN 125 M4-4", {"fix": "colour", "unit": "Washer DIN 125 M4-4", "colour": "#ff8000", "why": "x"}
+    like = {"fix": "colour", "unit": "Base plate-1", "colour": {"like": lost}, "why": "x"}
+    for k, fixes in enumerate(([like, orange], [orange, like], [orange, like, {"fix": "remove", "unit": lost, "why": "x"}])):
+        work = put(home, "p%d" % k, base)
+        write({"version": 1, "fixes": fixes}, work, "review", "model_fixes.json")
+        for tool in ("patch_model.py", "plan_steps.py"):
+            code, out = helpers.tool(os.path.join(helpers.TOOLS, tool), work)
+            check(code == 0, "%s: %s" % (tool, out[-1500:]))
+
+        def paint():
+            with open(os.path.join(work, "model", "model.glb"), "rb") as f:
+                return pm.hex_of(pm.Model(load(work, "model", "parts.json"), *pm.parse_glb(f.read())).colour({"like": "Base plate-1"}, "t"))
+        was = paint()
+        run(work, draw(os.path.join(home, "p%d.step" % k), without={("Washer DIN 125 M4", 4)}), "--update", "--yes")
+        check((was == "#ff8000") == (k > 0) and paint() == was, "case %d: %s before, %s after" % (k, was, paint()))
+
+
 def corrections(home, base):
     """The CAD was changed where the manual corrects it, but not the way the manual does."""
     work = put(home, "tt", base)
@@ -690,7 +742,7 @@ def existing(home, data):
     check(sums(work) == was, "--back does not bring every byte back")
 
 
-CASES = [many_changes, two_in_a_row, other_answers, nothing_new, turned, corrections, worked_in, failures, cut_short, no_past]
+CASES = [many_changes, two_in_a_row, other_answers, nothing_new, turned, photos_and_paint, paint_by_a_lost_part, corrections, worked_in, failures, cut_short, no_past]
 
 
 def main():

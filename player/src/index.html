@@ -10,10 +10,10 @@
 <body>
 <div id="app">
   <header id="bar">
-    <button id="menuBtn" class="icon" type="button" aria-label="Contents" aria-expanded="false" aria-controls="drawer">
+    <button id="menuBtn" class="icon" type="button" aria-label="Contents" aria-expanded="false" aria-controls="drawer" inert>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
-    <div id="crumb"><span id="chapName"></span></div>
+    <div id="crumb"><span id="docName" hidden></span><span id="chapName"></span></div>
     <div id="rvBar" hidden>
       <span id="rvMsg" role="status"></span>
       <button id="rvUndo" type="button" class="icon" disabled aria-label="Undo" title="Undo (Ctrl+Z)">
@@ -33,9 +33,13 @@
 
   <main id="stage">
     <canvas id="gl" tabindex="0" aria-label="3D view of the assembly step"></canvas>
+    <button id="stagePhoto" type="button" hidden><img alt=""><span></span></button>
     <div id="stageLeft">
       <button id="homeBtn" class="round" type="button" aria-label="Back to the first step" title="Back to the first step">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6.5 9.5V20h11V9.5M10 20v-5h4v5"/></svg>
+      </button>
+      <button id="helpBtn" class="round" type="button" aria-label="How to use this manual" title="How to use this manual (?)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 9.2a3.4 3.4 0 1 1 5 3c-1.1.6-1.6 1.2-1.6 2.6M12 18.4v.1"/></svg>
       </button>
     </div>
     <div id="stageBtns">
@@ -45,15 +49,19 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
       </button>
     </div>
-    <div id="pickInfo" hidden></div>
+    <div id="hint" hidden></div>
+    <div id="pickInfo" role="status" hidden></div>
     <div id="notice" hidden><div id="noticeText" role="status"></div><div id="noticeBtns"></div></div>
     <div id="chapterCard" hidden role="dialog" aria-labelledby="ccTitle">
       <div id="ccBox">
+        <img id="ccLogo" alt="" hidden>
         <div id="ccKicker"></div>
         <h2 id="ccTitle"></h2>
         <p id="ccOptional" class="optional" hidden></p>
         <img id="ccPic" alt="">
         <div id="ccCols">
+          <div id="ccLinksBox" hidden><h3>Links</h3><ul id="ccLinks"></ul></div>
+          <div id="ccTipsBox" hidden><h3>How to use this manual</h3><ul id="ccTips"></ul></div>
           <div id="ccPartsBox"><h3>Parts</h3><ul id="ccParts"></ul></div>
           <div id="ccToolsBox"><h3>Tools</h3><div id="ccTools"></div></div>
         </div>
@@ -63,6 +71,13 @@
     <div id="loading"><div id="loadingText">Loading the model</div><div id="loadingBar"><div id="loadingFill"></div></div></div>
   </main>
 
+  <div id="photoView" hidden role="dialog" aria-modal="true" aria-labelledby="pvText">
+    <figure><img id="pvImg" alt=""><figcaption id="pvText"></figcaption></figure>
+    <button id="pvPrev" class="round" type="button" aria-label="The picture before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button id="pvNext" class="round" type="button" aria-label="The next picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button id="pvClose" class="round" type="button" aria-label="Close the picture" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+
   <aside id="panel">
     <div id="panelScroll">
       <div id="stepHead">
@@ -70,8 +85,10 @@
         <p id="stepOpt" class="optional" hidden></p>
         <h1 id="title"></h1>
         <p id="text"></p>
+        <ul id="links" aria-label="Web pages for this step"></ul>
         <ul id="doubts" aria-label="Open doubts about this step"></ul>
       </div>
+      <ul id="photos" aria-label="Pictures for this step"></ul>
       <ul id="parts" aria-label="Parts for this step"></ul>
       <div id="tools" aria-label="Tools"></div>
       <ul id="notes" aria-label="Notes"></ul>
@@ -127,7 +144,7 @@
         <details id="rvProblems"><summary></summary><ul></ul></details>
       </section>
     </div>
-    <nav id="nav" aria-label="Steps">
+    <nav id="nav" aria-label="Steps" inert>
       <button id="prev" type="button" aria-label="Previous step">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>Back</span>
       </button>

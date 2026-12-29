@@ -28,7 +28,7 @@ seconds; the pictures are kept in `out\pdf\cache`, so the next run is faster.
 | `--compact` | small steps in two columns, without the step texts |
 | `--per-chapter` | also one PDF per chapter |
 | `--chapter <id>`, `--only "3,8-12"` | a part of the manual |
-| `--title "Turntable"` | the title; without it the name of the CAD file |
+| `--title "Turntable"` | the title; without it the `title` of `steps.json`, else the name of the CAD file |
 | `--final` | no proposal marks and no open doubts |
 
 `tools\print\check_pdf.py` reads a finished PDF and compares it with the steps: every step once and in order, the parts list
@@ -76,6 +76,7 @@ One picture per step, or contact sheets with many steps on one page, which are g
 ```powershell
 node tools\capture.mjs --data work\turntable --only 1-3 --t start --out work\turntable\out\pictures
 node tools\capture.mjs --data work\turntable --sheet-only --t end --out work\turntable\out\sheets
+node tools\capture.mjs --data work\turntable --only 5 --view 1,-1,0.6 --out work\turntable\out\try
 ```
 
 `--t` says which moment: `start` (the parts wait, arrows drawn), `mid`, `end` (everything seated), or a number from 0 to 1.
@@ -83,22 +84,31 @@ node tools\capture.mjs --data work\turntable --sheet-only --t end --out work\tur
 
 ## Put a manual on a web site
 
-A manual is static. Any web server can hand it out:
-
-1. Copy `index.html`, `style.css` and `player.js` from `player\dist\` into a new folder. The fourth file there, `player.js.map`,
-   is only for looking for errors in the page.
-2. Make a folder `data` in it, with the `steps.json` of the work folder and a folder `model` with `model.glb` and `parts.json`.
-
-```text
-my-turntable\
-  index.html  style.css  player.js
-  data\
-    steps.json
-    model\
-      model.glb
-      parts.json
+```
+node tools\make_web.mjs --data work\turntable --title "Turntable" --logo my-logo.svg --logo-text "My company" --final --serve 8126
 ```
 
-Leave everything else in the work folder out: it holds your CAD export, your remarks and paths of your computer. The page needs a
-web server; opened as a file from the disk it cannot load its data. `player.js` names its licence and where its source is in the
-first line; leave that there, and if you changed the page, say where your source is.
+makes the folder `work\turntable\out\web` and hands it out on this computer, so that you can look at it as your readers will. Upload that
+folder: it is plain files, and any web server can serve it, also from a sub-folder of a site.
+
+```text
+web\
+  index.html  style.css  player.js      the page
+  data\
+    steps.json                          the steps, without your reasons, questions and remarks
+    model\                              model.glb, parts.json
+    pictures\                           your own photos and the logo
+```
+
+With `--title` the manual opens with a cover: the finished product, all parts and tools, and your logo if you give one. Both can also
+stand in [`steps.json`](file-formats.md#stepsjson), as `title` and `logo`. The parts come from the CAD, so what is not drawn there (wires,
+glue) is not in the list; parts that only an optional chapter needs are marked. `--final` leaves out the "proposal" marks and the open
+doubts; the tool names the steps that still have one. It also tells you when a photo or the logo carries the place where it was taken, as
+phone photos do, and when a text names a folder of your computer.
+
+A second run makes the folder again. The tool refuses a folder that holds a file it did not make, and one that holds the work folder
+itself. The model in the folder is without the shapes of parts that a correction took out or replaced.
+
+Do not upload the work folder itself: it holds your CAD export, your remarks and paths of your computer. Everybody who can open the page can
+also save the 3D model from it. The page needs a web server; opened as a file from the disk it cannot load its data. `player.js`
+names its licence and where its source is in the first line; leave that there, and if you changed the page, say where your source is.

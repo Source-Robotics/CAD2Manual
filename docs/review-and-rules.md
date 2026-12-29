@@ -101,6 +101,10 @@ A part is named by its CAD file name (`GT2 pulley 60T`, every copy of it) or by 
 (`Turntable head-1/GT2 pulley 60T-1`, this one). Clicking a part in the review page shows its id;
 `node tools\edit_steps.mjs --data work\turntable show 2` lists the ids of a step.
 
+The notes a rule writes count as your own word and are marked `confirmed`. When a rule comes from somewhere else, say so with `"by"`:
+`"by": "assembly guide, step 4"` in the rule, or once beside `"version"` for every rule that has none of its own. The review page then
+shows that source, and the note stays unconfirmed until you tick it.
+
 Every rule comes back in `plan_report.json` as `applied` or `not applied` with a reason, and what was not applied is printed
 too. A rule is never passed over in silence, and one that cannot be followed leaves the plan as it was. When the file itself is not
 valid JSON, nothing is written, and the message names the line.
@@ -169,10 +173,10 @@ Order and grouping:
 |---|---|
 | `{ "rule": "start", "part": "Bearing block" }` | the build starts with this part, and with its chapter |
 | `{ "rule": "chapter order", "order": ["Turntable", "Turntable head", "Motor unit"] }` | the order of the chapters, by the names of the sub-assemblies in the CAD. Chapters you do not name keep their place |
-| `{ "rule": "before", "first": "ISO 4762 M4x12", "then": "Controller board" }` | the first goes on before the second. Either can be a screw |
+| `{ "rule": "before", "first": "ISO 4762 M4x12", "then": "Controller board" }` | the first goes on before the second. Either can be a screw; a screw waits for the other part even when that comes in a later chapter |
 | `{ "rule": "last", "part": "GT2 pulley 20T" }` | the part goes on as late as its chapter allows |
 | `{ "rule": "covers last" }` | `last` for every cover and sleeve, found by their names (the turntable has none) |
-| `{ "rule": "build", "group": "Table-1", "where": "in place" }` | this sub-assembly is put together where it sits. `"where": "bench"` builds it on the bench, and the planner no longer asks about it |
+| `{ "rule": "build", "group": "Table-1", "where": "in place" }` | this sub-assembly is put together where it sits. `"where": "bench"` builds it on the bench, and the planner no longer asks about it; with `"name": "turning head"` the manual calls it that |
 | `{ "rule": "build", "unit": "GT2 pulley 60T", "where": "in place" }` | one part is left out of the bench build and fitted after the rest is mounted |
 | `{ "rule": "pre-assembly", "part": "Table plate", "allow": false }` | these parts go on one by one, although the planner would join them on the bench first |
 | `{ "rule": "no lesson", "then": "Controller board" }` | do not put other parts before this cover or board. The planner does that when they would have no way in afterwards |
@@ -194,7 +198,9 @@ What a step says and shows:
 | Rule | What it does |
 |---|---|
 | `{ "rule": "name", "file": "GT2 pulley 60T", "name": "large pulley" }` | what the manual calls a part. With `"unit"` instead of `"file"` only this copy |
-| `{ "rule": "step", "part": "Controller board", "title": "...", "text": "...", "tools": ["tweezers"], "note": "...", "from": [-1, 0, 0] }` | one or more of the five. `from` is the side the part comes from, in CAD axes; it is shown even when that way is not free, with the usual mark |
+| `{ "rule": "step", "part": "Controller board", "title": "...", "text": "...", "tools": ["tweezers"], "note": "...", "warning": "...", "pictures": [...], "links": [...], "view": [0, 0, 1], "from": [-1, 0, 0] }` | one or more of these. `from` is the side the part comes from, in CAD axes; it is shown even when that way is not free, with the usual mark. `"away": 40` beside it says how far out the part starts, in millimetres: for a nut that starts inside a housing. `path` instead of `from` is a way in with corners: the points the part goes through, start first, as offsets from its place in millimetres. `"path": [[0, 0, 60], [0, -4, 0]]` brings it straight down 4 mm beside its place and then moves it over. The planner measures every stretch. `"held off": { "units": ["shaft-1"], "by": [0, 0, 5] }` beside `from` is for parts that are held beside their place while the others of the step go in, and are let down at the end, for example a shaft that is lifted until it is over its hole. `view` is the side the reader looks from. For `pictures` and `links` see [below](#your-own-photos) |
+| `{ "rule": "cable", "id": "motor-power", "name": "Motor cable", "on": "Controller board-1", "points": [...] }` | a cable to draw in the picture, explained [below](#cables) |
+| `{ "rule": "cover", "links": [...], "tips": [...] }` | what the first page of the manual shows besides the parts: links to the project, and tips of your own under those for using the page |
 | `{ "rule": "accept", "part": "Spindle", "flag": "NOT HELD", "why": "it sits tight in the bearings" }` | the step is right as it is: the mark goes, and your reason and what was measured stay as a note. `"show": false` leaves the note out |
 | `{ "rule": "overlap meant", "part": "Spindle", "why": "press fit" }` | the same for a `BLOCKED` mark |
 | `{ "rule": "screw", "file": "ISO 4762 M4x12", "thread": 4, "length": 14, "head": "button head", "tool": "hex-2.5" }` | one or more of the four, when the CAD shows another screw than the one you use |
@@ -244,7 +250,12 @@ What a step says and shows:
 
 With `"mounted": true` the action stands after the last step that carries the part: here after the finished head is on the
 plate, and not after the spindle went into its bearings on the bench. With `"when": "first"` instead of `after` it belongs to
-the preparation at the start, and `"show": ["motor with bracket"]` shows those modules in the picture.
+the preparation at the start, and `"show": ["motor with bracket"]` shows those modules in the picture. An action also takes `tools`,
+`note`, `warning`, `pictures`, `links` and `view`, as a step does. Beside `view`, `"look_at": "Controller board"` (or a list of
+parts) says what the picture frames: without it a step without parts shows the whole machine as it stands.
+
+`"arrange": "row"`, beside `show` and `view`, puts what `show` names side by side in one line, in that order and all turned the same
+way, however they stand in the CAD. That suits a step that treats several finished modules alike: calibrate all motors, for example.
 
 **An optional chapter** holds parts that only some people need. It carries the condition, and no later step shows its parts:
 
@@ -254,6 +265,58 @@ the preparation at the start, and `"show": ["motor with bracket"]` shows those m
   "units": ["Controller board-1", "Standoff M3 x 6-1", "Standoff M3 x 6-2", "Standoff M3 x 6-3", "Standoff M3 x 6-4",
             "ISO 7380 M3x5-1", "ISO 7380 M3x5-2", "ISO 7380 M3x5-3", "ISO 7380 M3x5-4"] }
 ```
+
+### Cables
+
+A cable is usually not in the CAD, and yet the reader has to know where it goes. Draw its way:
+
+```json
+{ "rule": "cable", "id": "motor-power", "name": "Motor cable, 20 cm", "label": "to the motor",
+  "colour": "#c8372d", "d": 4, "on": "Controller board-1",
+  "points": [[-46, 0, 20], [-46, 0, 60], [0, 0, 90], [60, 0, 90]] },
+{ "rule": "step", "part": "Controller board", "cables": ["motor-power"] }
+```
+
+- `points` is the way in CAD millimetres, from the part it starts at to its end. The page draws a smooth line through the points.
+- `on` is the unit id of the part the cable starts at. The cable is in the picture wherever that part is, and moves with it.
+- `cables` in a `step` or an `action` rule names the cables that are laid in that step. The reader sees them grow along their way.
+- A cable that starts at a part which slides in in the same step comes in with it, plugged in from the start: right for a driver
+  whose sockets cannot be reached later. If it `continues` a cable that is there already, it stays joined to that one and is drawn along.
+  Add `"held": true` when its other end lies in a hole, or is plugged in somewhere else, before the part comes: then only the end at the part moves.
+- `label` is written at the end of the cable: say where it goes. `"label at": 0.5` puts it half way.
+- A cable that is laid in several steps is several rules. `"continues": "motor-power"` adds the next piece, and
+  `"instead of": "motor-power"` takes the loose end away and draws the cable as it lies now. Neither counts as a new part, unless you add
+  `"new part": true` (an extension that is plugged on).
+- A cable that is laid in an optional chapter is gone after that chapter, like its parts.
+
+The planner does not measure whether a cable fits: look at the picture from all sides.
+
+### Your own photos
+
+Wires, solder joints and glue are not in the CAD. Put a photo or a drawing into the folder `pictures\` of the work folder and name it
+in a step rule or an action:
+
+```json
+{ "rule": "action", "title": "Solder the motor wires", "after": "Controller board", "tools": ["soldering iron"],
+  "text": "Solder the three wires to the pads at the edge of the board.",
+  "warning": "Disconnect the power first.",
+  "pictures": [{ "file": "pictures/motor-pads.jpg", "text": "Red circle: the three pads." }],
+  "view": [0, 0, 1] }
+```
+
+A picture is a PNG, JPG or WebP file. The step shows it small, with its text below; a click opens it large.
+When a step has nothing to show in 3D, such as printing the parts before the build starts, its first picture takes that place. The PDF and the video show it
+too. Write the name exactly as the file is called, capitals included: most web servers tell them apart.
+
+What stands on a web page already, such as the setup of a controller board, needs no copy in the manual. Name the page:
+
+```json
+{ "rule": "step", "part": "Controller board",
+  "links": [{ "url": "https://example.com/controller/setup", "text": "Set up the controller board" }] }
+```
+
+The step shows a button with the text; the page opens in a new tab, and the manual stays where it is. The PDF and the video print the
+address with it. A link is a whole address that starts with `https://` or `http://`, without spaces.
 
 ## Correct the model
 
@@ -281,8 +344,11 @@ the head where it was. The other three screws need an entry each.
 long shows up here. `--undo` puts the model back as it came from the CAD, byte for byte; the tool keeps that copy in
 `model\as-extracted\`.
 
-There are four kinds of fix: `move`, `replace`, `remove` and `add`. `add` copies a part of the model or takes an STL or STEP file from
-inside the work folder. The ids of the parts never change, so rules, approved steps and edits keep their hold. The top of
+There are six kinds of fix: `move`, `replace`, `remove`, `add`, `join` and `colour`. `add` copies a part of the model or takes an STL or STEP
+file from inside the work folder. `colour` paints a part: `{ "fix": "colour", "unit": "Table-1/Table plate-1", "colour": "#30363d", "why": "printed in black" }`,
+or like another part with `"colour": { "like": "Base plate-1" }`. `join` makes one part of several, for a tool that has a manual of its own: this manual then only mounts it.
+`{ "fix": "join", "units": ["Drill-1/Body-1", "Drill-1/Chuck-1"], "id": "Drill unit-1", "file": "Drill unit", "kind": "device", "why": "built with its own manual" }`.
+Every fix needs its `why`. The ids of the parts never change, so rules, approved steps and edits keep their hold. The top of
 `tools\patch_model.py` describes every field.
 
 ## Planning again: what is kept

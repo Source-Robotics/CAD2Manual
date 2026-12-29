@@ -28,6 +28,23 @@
 // module that continues another, "motor" then "motor with gearbox"). partsList() names such a piece after the LAST
 // chapter, in file order before the step, that built or moved any of its units.
 //
+// A step with "show" may carry "places": { <chapter id>: { "matrix": [16 numbers], "box": [[min],[max]] } }: for this step
+// only, the finished work of that chapter stands somewhere else than in the model (six motors side by side on the bench).
+// The matrix is a rigid move in CAD mm, row by row, on top of the place in the model; the box is where the group then is.
+//
+// CABLES. The file may carry "cables": [{ "id", "name", "d", "colour", "points", "on", ... }], ways drawn as tubes; they are
+// no parts of the model. A step's "cables": [ids] lays them: they grow along their way, before the step's parts come. A cable
+// that starts ("on") at a part which slides in in the same step is plugged in already and comes in with it; if it continues a
+// cable that is there, it stays joined to that one and is drawn along by its other end. "held": true says the same of a cable
+// that lies in a hole or is plugged in elsewhere before the part comes: its end away from the part stays, and what leads it on
+// is there from the start. What leads another such cable on grows after the parts, and so does a cable on a part that only
+// fades in. From then on a cable is in the picture wherever its part is, and
+// moves with it. "continues": <id> marks a piece that leads another on (no new part, unless "new part": true), "instead of":
+// <id> takes that one away (the loose end that now lies in its channel). "label" is written beside it in its step, at
+// "label at" of its way (0..1).
+// A cable laid in an optional chapter is there only where that chapter is: afterwards it is gone like the chapter's parts, and
+// the loose end it took away is back.
+//
 // A step's camera may carry "up": [x, y, z], a direction in CAD axes that points up on the screen for
 // this step; without it the model's up does. Meant for small bench builds that sit tilted in the machine.
 //
@@ -41,6 +58,7 @@ export const ENTRY_S = 1.2;      // seconds per parts entry; entries play one af
 export const HOLD_S = 0.5;       // seconds of rest at the end
 export const MAX_MOVE_S = 6.0;   // many entries are squeezed into this
 export const SPIN_TURNS = 3;     // screws turn this often while they arrive
+export const CABLE = 'cable:';    // in front of a cable's id, so that it is never taken for a unit of the model
 const TRAILS_PER_ENTRY = 12;     // more units than this in one entry share one trail
 
 // Serious doubts: a flag that starts with one of these keywords and a colon. Every other flag is minor.
@@ -78,8 +96,53 @@ export function manualState(doc) {
   return st;
 }
 
+/** The web pages a step names: [{ url, text, address }], address: as it is printed. Only http and https: anything else is no web page. */
+export function linksOf(src) {
+  return (Array.isArray(src && src.links) ? src.links : []).filter((x) => x && typeof x.url === 'string' && /^https?:\/\/[^\s/"<>\\]+(\/[^\s"<>\\]*)?$/.test(x.url)).map((x) => {
+    const address = x.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    return { url: x.url, text: String(x.text || '').trim() || address, address };
+  });
+}
+
+const isPoint = (q) => Array.isArray(q) && q.length === 3 && q.every(Number.isFinite);
+
 /**
- * How many words a reader has to read on the panel of a step, as the reader view shows it: { title, text, doubts, notes }.
+ * The cables of a steps file as units, for the end of the model's own list: { index, id, file (its name), kind: "cable", box,
+ * centre, cable: { d, colour, points, label, labelAt, on, more, continues, insteadOf, held } }. One that cannot be drawn is left out.
+ */
+export function cableUnits(doc, from = 0) {
+  const out = [], ids = new Set();
+  for (const c of Array.isArray(doc && doc.cables) ? doc.cables : []) {
+    if (!c || typeof c.id !== 'string' || !c.id || ids.has(c.id) || !Array.isArray(c.points) || c.points.length < 2 || !c.points.every(isPoint)) continue;
+    ids.add(c.id);
+    const d = Number.isFinite(c.d) && c.d > 0 ? c.d : 3;
+    const box = [0, 1].map((hi) => [0, 1, 2].map((k) => (hi ? Math.max : Math.min)(...c.points.map((q) => q[k])) + (hi ? d : -d) / 2));
+    const at = Number.isFinite(c['label at']) ? clamp01(c['label at']) : 1;
+    out.push({
+      index: from + out.length, id: CABLE + c.id, file: String(c.name || c.id), kind: 'cable', info: null, box, centre: box[0].map((x, k) => (x + box[1][k]) / 2),
+      cable: { d, colour: /^#[0-9a-f]{6}$/i.test(c.colour) ? c.colour : '#3b4048', points: c.points, label: String(c.label || '').trim(), labelAt: at, on: c.on, more: !!(c.continues || c['instead of']) && c['new part'] !== true, continues: c.continues || null, insteadOf: c['instead of'] || null, held: c.held === true },
+    });
+  }
+  return out;
+}
+
+/** How much of the way of its part the point at share t (0..1) of a cable takes part in, when its other end is held: 1 at the
+ *  end that is plugged into the part, 0 at the held one, level at both, so that the plugs keep their direction. */
+export const drawnAlong = (t, heldAtStart) => { const x = clamp01(heldAtStart ? t : 1 - t); return x * x * (3 - 2 * x); };
+
+/** The point at share t (0..1) of the length of a way. */
+export function alongWay(points, t) {
+  const legs = points.slice(1).map((q, k) => len([q[0] - points[k][0], q[1] - points[k][1], q[2] - points[k][2]]));
+  let left = clamp01(t) * legs.reduce((a, b) => a + b, 0);
+  for (let k = 0; k < legs.length; k++) {
+    if (left <= legs[k] || k === legs.length - 1) { const f = legs[k] > 1e-9 ? Math.min(1, left / legs[k]) : 1; return points[k].map((x, a) => x + (points[k + 1][a] - x) * f); }
+    left -= legs[k];
+  }
+  return points[0].slice();
+}
+
+/**
+ * How many words a reader has to read on the panel of a step, as the reader view shows it: { title, text, doubts, notes, pictures, links }.
  * A doubt counts with its heading ("Open doubt: cannot be reached"), a note with its kind; an approved step shows no doubts.
  */
 export function readingWords(src) {
@@ -89,6 +152,8 @@ export function readingWords(src) {
     title: words(src && src.title), text: words(src && src.text),
     doubts: doubts.reduce((n, d) => n + 2 + words(d.label) + words(d.text), 0),
     notes: ((src && src.notes) || []).reduce((n, x) => n + (x && x.text ? 1 + words(x.text) : 0), 0),
+    pictures: ((src && src.pictures) || []).reduce((n, x) => n + (x && x.file ? 8 + words(x.text) : 0), 0),      // a look at one takes as long as 8 words
+    links: linksOf(src).reduce((n, x) => n + words(x.text) + 1, 0),
   };
 }
 
@@ -102,6 +167,9 @@ export function buildPlan(doc, units, mates = []) {
   const say = (level, step, text) => problems.push({ level, step, text });
   const byId = new Map(units.map((u) => [u.id, u]));
   const n = units.length;
+  const cables = units.filter((u) => u.cable);                // drawn by the readers that can; the others know nothing of them
+  const laidAt = new Int32Array(n).fill(-1), onlyIn = new Array(n).fill(null), goneBy = new Map();      // cables: the step that lays one, the optional chapter it belongs to, what takes it away
+  for (const u of cables) if (!byId.has(u.cable.on)) say('warning', null, `the cable "${u.id.slice(CABLE.length)}" starts at "${u.cable.on}", which is no part of the model: it is not shown`);
 
   const chapters = new Map();
   for (const c of doc.chapters || []) {
@@ -130,7 +198,7 @@ export function buildPlan(doc, units, mates = []) {
   let diag = 0;
   {
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-    for (const u of units) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], u.box[0][k]); mx[k] = Math.max(mx[k], u.box[1][k]); }
+    for (const u of units) if (!u.cable) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], u.box[0][k]); mx[k] = Math.max(mx[k], u.box[1][k]); }
     diag = n ? len([mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]]) : 1;
   }
 
@@ -174,17 +242,27 @@ export function buildPlan(doc, units, mates = []) {
       const ok = Array.isArray(p.from) && p.from.length === 3 && p.from.every(Number.isFinite);
       const from = motion === 'slide' && ok ? p.from.slice() : [0, 0, 0];
       if (motion === 'slide' && len(from) < 1e-6) say('warning', src.id, 'a slide entry has no "from" offset, so nothing moves');
+      // "via": the corners of a way in that is not straight, as offsets from the parts' place like "from"
+      let via = [];
+      if (p.via !== undefined) {
+        if (motion === 'slide' && ok && Array.isArray(p.via) && p.via.every((q) => Array.isArray(q) && q.length === 3 && q.every(Number.isFinite))) via = p.via.map((q) => q.slice());
+        else say('warning', src.id, '"via" is not a list of points for a slide: the parts come in on a straight line');
+      }
       // spin: about the travel direction, through the axis of a concentric mate if one runs that way
       let pivots = null;
       if (p.spin && motion === 'slide' && len(from) > 1e-6) {
-        const axis = from.map((x) => x / len(from));
+        const last = via.length && len(via[via.length - 1]) > 1e-6 ? via[via.length - 1] : from;      // they turn on the last stretch's axis
+        const axis = last.map((x) => x / len(last));
         pivots = idx.map((ui) => {
           const hit = (mateOf.get(ui) || []).find((m) => m.type === 1 && m.dir && m.point && Math.abs(dot(m.dir, axis)) > 0.985);
           return { axis, point: hit ? hit.point : units[ui].centre };
         });
       }
       const relisted = idx.length > 0 && idx.every((ui) => firstStep[ui] >= 0);
-      entries.push({ units: idx, from, motion, spin: !!pivots, pivots, relisted });
+      // "with": it comes in together with the entry before it, and both go round their corners at the same moments
+      const together = p.with === true && motion === 'slide' && entries.length > 0 && entries[entries.length - 1].motion === 'slide';
+      if (p.with !== undefined && !together) say('warning', src.id, '"with" is true for a slide that comes in together with the slide before it: this one comes in on its own');
+      entries.push({ units: idx, from, via, motion, spin: !!pivots, pivots, relisted, together });
       const same = new Map();
       for (const ui of idx) {
         if (firstStep[ui] >= 0) continue;     // placed earlier: part of a body that is moved, not a new part
@@ -194,6 +272,46 @@ export function buildPlan(doc, units, mates = []) {
       }
       for (const g of same.values()) if (g.length > 1) labels.push({ units: g, text: g.length + ' \u00d7' });
     }
+
+    // "cables": they grow along their way before the parts come, or come in plugged into the part they start at
+    const lay = { before: [], after: [], along: [], there: [] };
+    if (cables.length) for (const id of Array.isArray(src.cables) ? src.cables : []) {
+      const u = byId.get(CABLE + id);
+      if (!u || !u.cable) { say('warning', src.id, `unknown cable "${id}": it is not shown`); continue; }
+      if (laidAt[u.index] >= 0) { say('warning', src.id, `the cable "${id}" is laid twice`); continue; }
+      const on = byId.get(u.cable.on);
+      if (!on) continue;
+      if ((goneBy.get(u.index) || []).some((g) => !g.only || allowed.includes(g.only))) { say('warning', src.id, `the cable "${id}" is laid after the one that takes its place: it is not shown`); continue; }
+      laidAt[u.index] = i;
+      const only = optionalOf(ch) !== null ? src.chapter : null;
+      onlyIn[u.index] = only;
+      firstStep[u.index] = i;
+      const old = u.cable.insteadOf ? byId.get(CABLE + u.cable.insteadOf) : null;
+      if (old) { if (!goneBy.has(old.index)) goneBy.set(old.index, []); goneBy.get(old.index).push({ at: i, only }); }
+      const e = own[on.index] ? entries.find((x) => x.units.includes(on.index)) : null;
+      if (e && e.motion === 'slide') lay.along.push({ ui: u.index, on: on.index, e });
+      else lay[own[on.index] ? 'after' : 'before'].push(u.index);
+    }
+    for (const ui of [...lay.before, ...lay.after, ...lay.along.map((x) => x.ui)]) for (const [f, what] of [['continues', 'goes on from'], ['insteadOf', 'takes the place of']]) {
+      const c = units[ui].cable[f] ? byId.get(CABLE + units[ui].cable[f]) : null;
+      if (c && laidAt[c.index] < 0) say('warning', src.id, `the cable "${units[ui].id.slice(CABLE.length)}" ${what} "${units[ui].cable[f]}", which is not laid yet`);
+    }
+    // what leads on a cable that comes in with a part, or after it, waits for it; at the end that is held it is there already
+    const leadOn = (from) => {
+      const set = new Set(from), out = [];
+      for (let more = true; more;) {
+        more = false;
+        for (const ui of lay.before) {
+          const c = set.has(ui) || !units[ui].cable.continues ? null : byId.get(CABLE + units[ui].cable.continues);
+          if (c && set.has(c.index)) { set.add(ui); out.push(ui); more = true; }
+        }
+      }
+      lay.before = lay.before.filter((ui) => !set.has(ui));
+      return out;
+    };
+    const held = lay.along.filter((x) => units[x.ui].cable.held).map((x) => x.ui);
+    lay.there = leadOn(held);
+    lay.after.push(...leadOn([...lay.after, ...lay.along.map((x) => x.ui).filter((ui) => !held.includes(ui)), ...cables.filter((u) => laidAt[u.index] >= 0 && laidAt[u.index] < i && own[byId.get(u.cable.on).index]).map((u) => u.index)]));
 
     // "show": the finished work of other chapters, for this step only
     const extra = new Uint8Array(n);
@@ -220,6 +338,55 @@ export function buildPlan(doc, units, mates = []) {
       if (extra[ui] && !usual) shown.push(ui);
       if (own[ui] && mine[ui]) say('warning', src.id, `unit "${units[ui].id}" was already placed in this chapter`);
     }
+    // a cable is wherever the part it starts at is, and moves with it
+    const laid = [...lay.before, ...lay.there, ...lay.along.map((x) => x.ui), ...lay.after];
+    if (cables.length) {
+      const here = new Set(home), up = new Set(shown);
+      for (const u of cables) {
+        const ui = u.index;
+        if (laidAt[ui] < 0 || laidAt[ui] >= i || (onlyIn[ui] && !allowed.includes(onlyIn[ui]))) continue;
+        if ((goneBy.get(ui) || []).some((g) => !g.only || allowed.includes(g.only))) continue;
+        const on = byId.get(u.cable.on).index;
+        if (here.has(on)) { home.push(ui); if (up.has(on)) shown.push(ui); continue; }
+        const e = entries.find((x) => x.units.includes(on));
+        if (!e) continue;
+        e.units.push(ui);
+        if (e.pivots) e.pivots.push(e.pivots[e.units.indexOf(on)]);
+        own[ui] = 1;
+      }
+      for (const { ui, on, e } of lay.along) {
+        const c = units[ui].cable, to = c.continues ? byId.get(CABLE + c.continues) : null;
+        const away = (q) => len([0, 1, 2].map((k) => Math.max(0, units[on].box[0][k] - q[k], q[k] - units[on].box[1][k])));      // how far a point is from the part that comes in
+        if (c.held) {
+          if (!e.held) e.held = new Map();
+          e.held.set(ui, away(c.points[0]) > away(c.points[c.points.length - 1]));
+        } else if (to && home.includes(to.index)) {       // joined to a cable that stays: this end is held
+          const far = (q) => Math.min(...[to.cable.points[0], to.cable.points[to.cable.points.length - 1]].map((r) => len([q[0] - r[0], q[1] - r[1], q[2] - r[2]])));
+          if (!e.held) e.held = new Map();
+          e.held.set(ui, far(c.points[0]) < far(c.points[c.points.length - 1]));
+        }
+        e.units.push(ui);
+        if (e.pivots) e.pivots.push(e.pivots[e.units.indexOf(on)]);
+      }
+      const grow = (list) => ({ units: list, from: [0, 0, 0], via: [], motion: 'lay', spin: false, pivots: null, relisted: false });
+      if (lay.before.length) entries.unshift(grow(lay.before));
+      if (lay.after.length) entries.push(grow(lay.after));
+      for (const ui of laid) own[ui] = 1;
+    }
+    // "places": where the shown groups stand for this step
+    let poses = null;
+    if (src.places !== undefined) {
+      for (const g of showOf) {
+        const p = src.places && src.places[g.chapter];
+        if (!p) continue;
+        if (!(Array.isArray(p.matrix) && p.matrix.length === 16 && p.matrix.every(Number.isFinite) && Array.isArray(p.box) && p.box.length === 2 && p.box.every(isPoint))) { say('warning', src.id, `the place of "${g.chapter}" cannot be read: it stays where it is in the model`); continue; }
+        if (!poses) poses = { of: new Map(), boxes: [] };
+        const there = new Set(g.units);
+        for (const ui of g.units) poses.of.set(ui, p.matrix);
+        for (const u of cables) if (there.has((byId.get(u.cable.on) || {}).index) && home.includes(u.index)) poses.of.set(u.index, p.matrix);
+        poses.boxes.push(p.box);
+      }
+    }
     // what each shown chapter is called in the picture: what it builds ("result"), else its title
     const names = showOf.map((g) => {
       const c = chapters.get(g.chapter);
@@ -227,15 +394,15 @@ export function buildPlan(doc, units, mates = []) {
       return { chapter: g.chapter, units: g.units, text: r ? r.charAt(0).toUpperCase() + r.slice(1) : String(c.title || g.chapter) };
     });
     const ownList = [];
-    for (let ui = 0; ui < n; ui++) if (own[ui]) { ownList.push(ui); mine[ui] = 1; if (firstStep[ui] < 0) firstStep[ui] = i; }
+    for (let ui = 0; ui < n; ui++) if (own[ui]) { ownList.push(ui); if (units[ui].cable) continue; mine[ui] = 1; if (firstStep[ui] < 0) firstStep[ui] = i; }
     // a chapter that starts from nothing must not open on an empty picture: its first part is there from the start of the step
     if (home.length === shown.length && entries.length && entries[0].motion === 'appear') entries[0].fromStart = true;
 
-    const nE = entries.length;
+    const nE = takeTurns(entries);
     const move = nE ? Math.min(MAX_MOVE_S, ENTRY_S * nE) : 0.3;
     const duration = CAM_S + move + HOLD_S;
     steps.push({
-      src, index: i, entries, own: ownList, home, labels, shown, names,
+      src, index: i, entries, turns: nE, own: ownList, home, labels, shown, names, laid, there: lay.there, poses,
       timing: { duration, camEnd: CAM_S / duration, moveEnd: (CAM_S + move) / duration },
     });
   });
@@ -260,10 +427,11 @@ export function buildPlan(doc, units, mates = []) {
   });
   for (const c of chapters.values()) if (!firstIn.has(c.id)) say('warning', null, `chapter "${c.title || c.id}" (${c.id}) has no steps`);
   const missing = [];
-  for (let ui = 0; ui < n; ui++) if (firstStep[ui] < 0) missing.push(units[ui].id);
-  if (missing.length) say('warning', null, `${missing.length} of ${n} units are never placed: ${missing.slice(0, 6).join(', ')}${missing.length > 6 ? ', ...' : ''}`);
+  for (let ui = 0; ui < n; ui++) if (firstStep[ui] < 0 && !units[ui].cable) missing.push(units[ui].id);
+  if (missing.length) say('warning', null, `${missing.length} of ${n - cables.length} units are never placed: ${missing.slice(0, 6).join(', ')}${missing.length > 6 ? ', ...' : ''}`);
 
-  return { doc, units, byId, steps, chapters, chapterOrder: [...firstIn.keys()], problems, hints, firstStep, mateOf, diag, missing };
+  const replaced = new Set(cables.filter((u) => onlyIn[u.index] || (goneBy.get(u.index) || []).some((g) => !g.only)).map((u) => u.index));      // not there at the end: loose ends that lie elsewhere now, and the cables of optional chapters
+  return { doc, units, byId, steps, chapters, replaced, chapterOrder: [...firstIn.keys()], problems, hints, firstStep, mateOf, diag, missing };
 }
 
 /** A reusable result object for evaluate(). */
@@ -271,6 +439,7 @@ export function makeState(n) {
   return {
     visible: new Uint8Array(n), fading: new Uint8Array(n), mix: new Float32Array(n),
     offset: new Float32Array(n * 3), spin: new Float32Array(n), pivot: new Array(n).fill(null),
+    grow: new Float32Array(n).fill(1), drawn: new Array(n).fill(null), pose: new Array(n).fill(null),
     fadeAlpha: -1, trails: [], trailAlpha: 1, moving: 0,
   };
 }
@@ -278,10 +447,11 @@ export function makeState(n) {
 /**
  * Sets `out` for step i at time t in 0..1:
  *   0 .. camEnd        the camera travels; the step's sliding parts wait at their start offset
- *   camEnd .. moveEnd  the entries play one after another (slide in, or fade in at home)
+ *   camEnd .. moveEnd  the entries play one after another (slide in, or fade in at home); those with "with" together with the one before
  *   moveEnd .. 1       rest; the step's parts keep the accent colour
  * out.fadeAlpha is -1, or the opacity of the units flagged in out.fading.
- * out.trails holds one segment [x0,y0,z0, x1,y1,z1] (CAD mm) per path line still to travel.
+ * out.drawn[ui] is null, or { by: [x,y,z], heldAtStart } for a cable that is drawn along at one end only (see drawnAlong).
+ * out.trails holds one segment [x0,y0,z0, x1,y1,z1] (CAD mm) per stretch of a path line still to travel.
  */
 export function evaluate(plan, i, t, out) {
   const s = plan.steps[i];
@@ -290,7 +460,12 @@ export function evaluate(plan, i, t, out) {
   out.fadeAlpha = -1;
   out.trails.length = 0;
   out.moving = 0;
+  out.grow.fill(1);                               // how much of a cable lies there already
+  out.drawn.fill(null);
+  out.pose.fill(null);
+  if (s.poses) for (const [ui, m] of s.poses.of) out.pose[ui] = m;
   for (const ui of s.home) out.visible[ui] = 1;
+  for (const ui of s.there) out.visible[ui] = 1;  // cables that lie in their place before the parts come
   const T = s.timing;
   out.trailAlpha = ease(t / T.camEnd);            // path lines come up while the camera arrives
   if (s.shown.length) {                           // "show": the finished work of other chapters comes up with them
@@ -300,30 +475,84 @@ export function evaluate(plan, i, t, out) {
     if (mid) out.fadeAlpha = p;
   }
   const tm = clamp01((t - T.camEnd) / Math.max(1e-6, T.moveEnd - T.camEnd));
-  const nE = s.entries.length;
-  s.entries.forEach((e, k) => {
-    const p = e.fromStart ? 1 : ease(tm * nE - k);
+  const nE = s.turns;
+  s.entries.forEach((e) => {
+    const p = e.fromStart ? 1 : ease(tm * nE - e.turn);
+    if (e.motion === 'lay') {                     // cables keep their own colour: it says which one is which
+      for (const ui of e.units) { out.visible[ui] = p > 0.001 ? 1 : 0; out.grow[ui] = p; }
+      return;
+    }
     if (e.motion === 'appear') {
       const mid = p > 0.001 && p < 0.999;
-      for (const ui of e.units) { out.visible[ui] = p > 0.001 ? 1 : 0; out.mix[ui] = 1; if (mid) out.fading[ui] = 1; }
+      for (const ui of e.units) { out.visible[ui] = p > 0.001 ? 1 : 0; out.mix[ui] = U[ui].cable ? 0 : 1; if (mid) out.fading[ui] = 1; }
       if (mid) out.fadeAlpha = p;
       return;
     }
     const k1 = 1 - p;
+    const rest = wayLeft(e, k1);                  // where the parts are now, then the corners still ahead, then their place
+    const at = rest[0];
     e.units.forEach((ui, j) => {
       out.visible[ui] = 1;
-      out.mix[ui] = 1;
-      out.offset[ui * 3] = e.from[0] * k1; out.offset[ui * 3 + 1] = e.from[1] * k1; out.offset[ui * 3 + 2] = e.from[2] * k1;
+      out.mix[ui] = U[ui].cable ? 0 : 1;
+      if (e.held && e.held.has(ui)) { if (k1 > 0) out.drawn[ui] = { by: at, heldAtStart: e.held.get(ui) }; return; }
+      out.offset[ui * 3] = at[0]; out.offset[ui * 3 + 1] = at[1]; out.offset[ui * 3 + 2] = at[2];
       if (e.spin) { out.spin[ui] = SPIN_TURNS * 2 * Math.PI * k1; out.pivot[ui] = e.pivots[j]; }
     });
     if (k1 > 0.004) {
       out.moving += e.units.length;
-      const single = e.relisted || e.units.length > TRAILS_PER_ENTRY;
-      const ends = single ? [centreOf(U, e.units)] : e.units.map((ui) => U[ui].centre);
-      for (const c of ends) out.trails.push([c[0] + e.from[0] * k1, c[1] + e.from[1] * k1, c[2] + e.from[2] * k1, c[0], c[1], c[2]]);
+      const single = e.relisted || e.units.length > TRAILS_PER_ENTRY, solid = e.units.filter((ui) => !U[ui].cable);
+      const ends = single ? [centreOf(U, solid)] : solid.map((ui) => U[ui].centre);
+      for (const c of ends) for (let q = 1; q < rest.length; q++) {
+        const a = rest[q - 1], b = rest[q];
+        if (e.beats && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6) continue;      // it waits there for the others
+        out.trails.push([c[0] + a[0], c[1] + a[1], c[2] + a[2], c[0] + b[0], c[1] + b[1], c[2] + b[2]]);
+      }
     }
   });
   return out;
+}
+
+const BEAT_LEAST = 0.2;                           // of the time of entries that come in together: no stretch goes by faster
+
+/**
+ * The entries of a step play one after another; those that come in together share a turn. They go round their corners at the
+ * same moments: an entry with fewer corners waits at its place for the others, and every stretch takes as long as its longest
+ * needs. Gives each entry its `turn`, those that share one the times of their stretches (`beats`, from the place outwards, 1 in all).
+ */
+function takeTurns(entries) {
+  let turns = 0;
+  for (const e of entries) e.turn = e.together ? turns - 1 : turns++;
+  for (let turn = 0; turn < turns; turn++) {
+    const group = entries.filter((e) => e.turn === turn);
+    if (group.length < 2) continue;
+    const corners = Math.max(...group.map((e) => e.via.length));
+    for (const e of group) while (e.via.length < corners) e.via.push([0, 0, 0]);
+    const legs = group.map((e) => { const q = [[0, 0, 0], ...e.via.slice().reverse(), e.from]; return q.slice(1).map((x, k) => Math.hypot(x[0] - q[k][0], x[1] - q[k][1], x[2] - q[k][2])); });
+    const longest = legs[0].map((_, k) => Math.max(...legs.map((l) => l[k]))), all = longest.reduce((a, b) => a + b, 0) || 1;
+    const beats = longest.map((l) => Math.max(BEAT_LEAST, l / all)), sum = beats.reduce((a, b) => a + b, 0);
+    for (const e of group) e.beats = beats.map((b) => b / sum);
+  }
+  return turns;
+}
+
+/**
+ * What is left of an entry's way in when the share k1 (1 at the start, 0 at its place) of its length is still ahead:
+ * the offset the parts have now, the corners they still go round, and [0, 0, 0]. On a straight way that is `from` times k1.
+ * With `beats` (see takeTurns) the shares of the stretches are those, not their lengths.
+ */
+export function wayLeft(e, k1) {
+  if (!e.via || !e.via.length) return [[e.from[0] * k1, e.from[1] * k1, e.from[2] * k1], [0, 0, 0]];
+  const points = [[0, 0, 0], ...e.via.slice().reverse(), e.from];        // from the place outwards
+  const legs = e.beats || points.slice(1).map((q, k) => Math.hypot(q[0] - points[k][0], q[1] - points[k][1], q[2] - points[k][2]));
+  let left = k1 * legs.reduce((a, b) => a + b, 0);
+  const out = [[0, 0, 0]];
+  for (let k = 0; k < legs.length; k++) {
+    if (left >= legs[k] && k < legs.length - 1) { left -= legs[k]; out.push(points[k + 1]); continue; }
+    const f = legs[k] > 1e-9 ? Math.min(1, left / legs[k]) : 0;
+    if (f > 1e-6 || out.length < 2) out.push(points[k].map((x, a) => x + (points[k + 1][a] - x) * f));
+    break;
+  }
+  return out.reverse();
 }
 
 function centreOf(U, list) {
@@ -346,7 +575,7 @@ export function fitBoxes(plan, i) {
   for (const e of s.entries) for (const ui of e.units) {
     const b = U[ui].box;
     grow(b);
-    if (e.motion === 'slide') grow([b[0].map((x, k) => x + e.from[k]), b[1].map((x, k) => x + e.from[k])]);
+    if (e.motion === 'slide') for (const q of [e.from, ...e.via]) grow([b[0].map((x, k) => x + q[k]), b[1].map((x, k) => x + q[k])]);
   }
   const cam = s.src.camera || {};
   if (Array.isArray(cam.fit) && cam.fit.length) {
@@ -354,7 +583,8 @@ export function fitBoxes(plan, i) {
     return boxes;
   }
   if (!boxes.length) {                       // a step without parts: show what is there
-    for (const ui of s.home) boxes.push(U[ui].box);
+    if (s.poses) boxes.push(...s.poses.boxes);
+    for (const ui of s.home) if (!s.poses || !s.poses.of.has(ui)) boxes.push(U[ui].box);
     return boxes.length ? boxes : U.map((u) => u.box);
   }
   const isHome = new Uint8Array(U.length);
@@ -374,13 +604,15 @@ export function fitBoxes(plan, i) {
     const covered = Math.min(...[0, 1, 2].map((k) => (hi[k] - lo[k]) / Math.max(1e-9, b[1][k] - b[0][k])));
     boxes.push(near.has(ui) && covered >= 0.55 ? b : [lo, hi]);
   }
-  for (const ui of s.shown) boxes.push(U[ui].box);     // "show": what the step shows on purpose is framed whole
+  if (s.poses) boxes.push(...s.poses.boxes);
+  for (const ui of s.shown) if (!s.poses || !s.poses.of.has(ui)) boxes.push(U[ui].box);     // "show": what the step shows on purpose is framed whole
   return boxes;
 }
 
 /**
  * The step's own units grouped for the parts list: new parts by file; units that an earlier step placed (a finished
- * sub-assembly being moved) as ONE row per parts entry, whatever chapters built it. Such a row is named after the
+ * sub-assembly being moved) as ONE row per parts entry, whatever chapters built it; entries that come in together and that
+ * one chapter finished are one row as well. Such a row is named after the
  * chapter that finished it: the chapter of the latest earlier step that lists one of its units.
  */
 export function partsList(plan, i) {
@@ -389,19 +621,23 @@ export function partsList(plan, i) {
   const rows = new Map();
   s.entries.forEach((e, k) => {
     for (const ui of e.units) {
-      const first = plan.firstStep[ui];
+      const first = plan.firstStep[ui], cable = U[ui].cable;
+      if (cable && (first !== i || cable.more)) continue;      // it only moves along, or leads on a cable that is there: no new part
       const sub = first >= 0 && first < i;       // placed by an earlier step: part of a sub-assembly being mounted
       const key = sub ? 'sub:' + k : 'file:' + U[ui].file + '|' + ((U[ui].info && U[ui].info.config) || '');
-      if (!rows.has(key)) rows.set(key, { key, sub, chapter: null, file: sub ? null : U[ui].file, kind: sub ? 'sub-assembly' : U[ui].kind, units: [] });
+      if (!rows.has(key)) rows.set(key, { key, sub, chapter: null, file: sub ? null : U[ui].file, kind: sub ? 'sub-assembly' : U[ui].kind, units: [], turn: e.turn });
       rows.get(key).units.push(ui);
     }
   });
-  for (const row of rows.values()) {
+  const pieces = new Map();                      // turn and chapter -> the row of what comes in together
+  for (const [at, row] of rows) {
     if (!row.sub) continue;
-    row.key = 'sub:' + row.units.join('.');
     const mine = new Set(row.units);
     for (let j = i - 1; j >= 0 && row.chapter === null; j--) if (plan.steps[j].own.some((ui) => mine.has(ui))) row.chapter = plan.steps[j].src.chapter;
+    const one = row.turn + '|' + row.chapter, there = pieces.get(one);
+    if (there) { there.units.push(...row.units); rows.delete(at); } else pieces.set(one, row);
   }
+  for (const row of rows.values()) if (row.sub) row.key = 'sub:' + row.units.join('.');
   return [...rows.values()];
 }
 
@@ -409,18 +645,19 @@ export function partsList(plan, i) {
  * What a chapter needs, for its opening card: the parts its steps place for the first time (grouped by file),
  * the finished sub-assemblies it brings in (one row each), and the tools of its steps.
  */
-export function chapterNeeds(plan, chapterId) {
+export function chapterNeeds(plan, chapterId = null) {      // null: the whole manual, each part counted once
   const rows = new Map();
   const tools = [];
   const units = [];
   let steps = 0, first = -1, last = -1;
   plan.steps.forEach((s, i) => {
-    if (s.src.chapter !== chapterId) return;
+    if (chapterId !== null && s.src.chapter !== chapterId) return;
     if (first < 0) first = i;
     last = i;
     steps++;
     for (const t of s.src.tools || []) if (!tools.includes(t)) tools.push(t);
     for (const row of partsList(plan, i)) {
+      if (chapterId === null && row.sub) continue;           // built in another chapter: its parts are counted there
       const have = rows.get(row.key);
       if (have) have.units.push(...row.units); else rows.set(row.key, { ...row, units: row.units.slice() });
     }

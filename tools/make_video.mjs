@@ -64,7 +64,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createServer, listen, buildPlayer, npmIn } from '../player/serve.mjs';
-import { launch } from './browser.mjs';
+import { launch, pictureData } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -224,6 +224,12 @@ ul{list-style:none;margin:0 0 calc(22*var(--f));padding:0;display:grid;gap:calc(
 .notes li.warning{background:var(--warn-bg);border-left-color:var(--accent);color:var(--warn-ink)}
 .lb{display:block;font-size:calc(20*var(--f));font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:calc(3*var(--f))}
 .tx{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.links{margin:0 0 calc(22*var(--f));font-size:calc(25*var(--f));line-height:1.3;color:#30363d;overflow-wrap:anywhere}
+.photos{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:calc(14*var(--f));margin:0 0 calc(22*var(--f));align-items:start}
+.photos figure{min-width:0;margin:0}
+.photos img{display:block;width:100%;max-height:calc(var(--h,300)*var(--f));object-fit:contain;border-radius:calc(12*var(--f));border:calc(2*var(--u)) solid var(--rule);background:#fff}
+.photos figcaption{margin-top:calc(6*var(--f));font-size:calc(23*var(--f));line-height:1.25;color:#30363d;overflow-wrap:anywhere}
+.photos.short figcaption{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .parts li{display:flex;align-items:center;gap:calc(16*var(--f));padding:calc(6*var(--f)) calc(16*var(--f)) calc(6*var(--f)) calc(6*var(--f));border-radius:calc(14*var(--f));background:var(--tile);min-width:0}
 .parts img{width:calc(92*var(--f));height:calc(92*var(--f));border-radius:calc(10*var(--f));background:#fff;flex:none;display:block}
 .parts .qty{font-size:calc(34*var(--f));font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -269,7 +275,7 @@ const frame = document.getElementById('frame');
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const setK = (k) => document.documentElement.style.setProperty('--k', String(k));
 const over = (box) => box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1;
-const pictures = () => Promise.all([...document.images].map((im) => im.decode().catch(() => {})));
+const pictures = () => Promise.all([...document.images].map((im) => im.decode().catch(() => { if (im.dataset.file) throw new Error('the picture "' + im.dataset.file + '" of a step cannot be shown'); })));
 const rows = (parts) => parts.map((p) => '<li><img alt="" src="' + p.picture + '"><span class="qty">' + p.count + ' \\u00d7</span><span class="nm">' + esc(p.name) + (p.kind ? '<span class="kd">' + esc(p.kind) + '</span>' : '') + '</span></li>').join('');
 // a step or a chapter that is optional: the mark and the condition
 const optional = (d) => (d.optional ? '<div class="opt"><b>Optional</b>' + esc(d.condition || '') + '</div>' : '');
@@ -292,7 +298,9 @@ window.showStep = async (d, o) => {
     + optional(d)
     + '<h1>' + esc(d.title) + '</h1>'
     + (d.text ? '<p class="text">' + esc(d.text) + '</p>' : '')
+    + d.links.map((x) => '<p class="links"><b>' + esc(x.text) + '</b>' + (x.text === x.address ? '' : '<br>' + esc(x.address)) + '</p>').join('')
     + (doubts.length ? '<ul class="doubts">' + doubts.map((x) => '<li><b class="lb">Open doubt: ' + esc(x.label) + '</b><span class="tx">' + esc(x.text) + '</span></li>').join('') + '</ul>' : '')
+    + (d.pictures.length ? '<div class="photos" style="--n:' + Math.min(3, d.pictures.length) + '">' + d.pictures.map((p) => '<figure><img alt="" data-file="' + esc(p.file) + '" src="' + p.url + '">' + (p.text ? '<figcaption>' + esc(p.text) + '</figcaption>' : '') + '</figure>').join('') + '</div>' : '')
     + (d.parts.length ? '<ul class="parts' + (d.parts.length > 3 ? ' many' : '') + '">' + rows(d.parts) + '</ul>' : '')
     + tools(d.tools)
     + (d.notes.length ? '<ul class="notes">' + d.notes.map((x) => '<li class="' + (x.kind === 'warning' ? 'warning' : 'note') + '"><b class="lb">' + esc(x.kind) + '</b>' + esc(x.text) + '</li>').join('') + '</ul>' : '')
@@ -300,6 +308,19 @@ window.showStep = async (d, o) => {
   await pictures();
   const box = frame.querySelector('.fit');
   const stack = document.body.classList.contains('stack');
+  // the owner's own pictures stand beside the text as long as there is room for them at the smallest size of the text
+  let left = 0;
+  const own = frame.querySelector('.photos');
+  setK(0.72);
+  if (stack) box.classList.add('two');
+  const lower = () => { for (const h of [300, 230, 170]) { own.style.setProperty('--h', h); if (!over(box)) return true; } return false; };
+  if (own && !lower()) {                             // smaller pictures first, then two lines for each caption, then fewer pictures
+    own.classList.add('short');
+    while (!lower() && own.children.length) { own.lastElementChild.remove(); left++; }
+    for (let n = Math.min(3, own.children.length); left && n && n <= 3; n++) { own.style.setProperty('--n', n); if (lower()) break; }      // the ones that stay use the whole width
+  }
+  if (own && !own.children.length) own.remove();
+  box.classList.remove('two');
   let k = fit(box, stack ? 1 : 0.72), cut = false;
   if (stack && over(box)) { box.classList.add('two'); k = fit(box, 0.72); }
   if (over(box) && d.parts.length > 1 && d.parts.length <= 3) { frame.querySelector('.parts').classList.add('many'); k = fit(box, 0.72); }
@@ -307,7 +328,7 @@ window.showStep = async (d, o) => {
     const tx = [...frame.querySelectorAll('.doubts .tx')];
     for (let lines = 9; lines >= 2 && over(box) && tx.length; lines--) { for (const e of tx) e.style.webkitLineClamp = String(lines); cut = true; }
   }
-  return { k, cut, over: over(box) };
+  return { k, cut, over: over(box), left };
 };
 function card(cls, text, picture, min) {
   // a chapter of actions only (calibrate, check) may have nothing to draw: then the card is its text alone
@@ -691,12 +712,14 @@ try {
   await layout.setContent(layoutHtml());
   let version = 0;
   const small = [];                               // where the text had to be made smaller or cut
+  const leftOut = [];                             // where there was no room for the owner's own pictures
   /** Lay something out on the layout page and hand its picture to the compositor under a name. */
   async function picture(name, fn, a, b, what) {
     const r = await layout.evaluate(([f, x, y]) => window[f](x, y), [fn, a, b]);
     images.set(name, await layout.screenshot({ type: 'png', omitBackground: true }));
     await player.evaluate(([n, v]) => window.__video.load(n, v), [name, ++version]);
     if (r.k < 1 || r.cut || r.over) small.push({ what, scale: r.k, cut: !!r.cut, over: !!r.over });
+    if (r.left) leftOut.push({ what, pictures: r.left });
     check();
     return r;
   }
@@ -704,6 +727,7 @@ try {
   // ---- the plan of the video
   const F = (s) => Math.round(s * fps);
   const fadeF = Math.max(1, F(FADE_S)), restF = F(restS), coverF = F(coverS), cardF = F(cardS);
+  for (const s of chosen) for (const p of doc.steps[s.index].pictures || []) if (p && p.file) pictureData(path.join(data, stepsFile), p.file);       // one that is missing is named now, not after an hour of drawing
   const runs = [];                                 // steps that follow each other in one chapter
   for (const s of chosen) {
     const last = runs[runs.length - 1];
@@ -711,7 +735,7 @@ try {
   }
   const framesOf = (s) => Math.max(1, Math.round(s.duration / speed * fps));
   // Reading time: the finished step stands for as long as its panel takes to read, at least --rest, at most --max-hold.
-  const wordsOf = (s) => { const w = s.words || {}; return (w.title || 0) + (w.text || 0) + (w.notes || 0) + (final ? 0 : w.doubts || 0); };
+  const wordsOf = (s) => { const w = s.words || {}; return (w.title || 0) + (w.text || 0) + (w.notes || 0) + (w.pictures || 0) + (w.links || 0) + (final ? 0 : w.doubts || 0); };
   const holdOf = (s) => F(Math.min(maxHoldS, Math.max(restS, wps > 0 ? wordsOf(s) / wps : 0)));
   const movingOf = (s) => { const n = framesOf(s); let k = 1; while (k <= n && k / n < s.moveEnd) k++; return k - 1; };
   const heldOf = (s) => { const n = framesOf(s); let h = 0; while (h + 1 <= n && (h + 1) / n <= s.camEnd && (h + 1) / n < s.moveEnd) h++; return h; };
@@ -805,6 +829,7 @@ try {
     for (let si = 0; si < run.steps.length; si++) {
       const s = run.steps[si];
       const d = await sure(([i, sz]) => window.__player.describe(i, sz), [s.index, Math.round(168 * geo.S)]);
+      for (const p of d.pictures) p.url = pictureData(path.join(data, stepsFile), p.file);       // the page of the panel has no address of its own to load from
       const fitted = await picture('panel', 'showStep', d, { final, chapterNo: `Chapter ${ch.number} of ${ch.of}`, chapterTitle: ch.title }, `step ${s.index + 1} (${s.id})`);
       const startW = wf, startC = cf;
       const from = fromStill && heldOf(s) > 0 ? s.camEnd : 0;   // after a card or the cover: the camera has arrived already
@@ -880,6 +905,10 @@ try {
   }
   if (again || picturesAgain) report.warnings.push(`the graphics card drew ${again} frame(s) and ${picturesAgain} part or card picture(s) differently the second time; they were drawn again until two drawings agreed`);
   if (args.draft) report.warnings.push('--draft: every frame was drawn once only, so a second run can differ in a few pixels');
+  if (leftOut.length) {
+    report.warnings.push(`no room beside the text for ${leftOut.reduce((n, x) => n + x.pictures, 0)} of your own picture(s): ${leftOut.map((x) => x.what).join(', ')}`);
+    report.left_out = leftOut;
+  }
   if (small.length) {
     const cut = small.filter((x) => x.cut || x.over);
     const least = Math.min(...small.map((x) => x.scale));

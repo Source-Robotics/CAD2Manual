@@ -135,6 +135,25 @@ function pure() {
   ok('parts: all of them into another step: the empty step is gone', !by(r.doc, id(screws)) && r.doc.steps.length === BASE.steps.length - 1 && !faults(r.doc).length);
   r = run({ do: 'merge', step: id(screws) });
   ok('merge: with the step before it', !by(r.doc, id(screws)) && unitsOf(by(r.doc, id(screws - 1))).length === unitsOf(BASE.steps[screws - 1]).length + u.length && !faults(r.doc).length);
+  const shown = structuredClone(BASE), picA = { file: 'pictures/a.jpg', text: 'A' }, picB = { file: 'pictures/b.jpg', text: 'B' };
+  shown.steps[screws - 1].pictures = [picA];
+  shown.steps[screws].pictures = [picA, picB];
+  const pageA = { url: 'https://example.com/a', text: 'A' }, pageB = { url: 'https://example.com/b', text: 'B' };
+  shown.steps[screws - 1].links = [pageA];
+  shown.steps[screws].links = [{ ...pageA, text: 'The same page' }, pageB];
+  const both = run({ do: 'merge', step: id(screws) }, shown);
+  ok('merge: the pictures of both steps, each once', JSON.stringify(by(both.doc, id(screws - 1)).pictures) === JSON.stringify([picA, picB]) && !faults(both.doc).length, JSON.stringify(by(both.doc, id(screws - 1)).pictures));
+  ok('merge: the links of both steps, each page once', JSON.stringify(by(both.doc, id(screws - 1)).links) === JSON.stringify([pageA, pageB]), JSON.stringify(by(both.doc, id(screws - 1)).links));
+  ok('merge: steps without links get no field for them', !('links' in by(r.doc, id(screws - 1))));
+  const wired = structuredClone(BASE), on = unitsOf(BASE.steps[screws - 1])[0], path = [[0, 0, 0], [0, 0, 30]];
+  wired.cables = [{ id: 'loose', name: 'Cable', on, points: path }, { id: 'other', name: 'Cable', on, points: path }, { id: 'laid', name: 'Cable', on, points: path, 'instead of': 'loose' }];
+  wired.steps[screws - 1].cables = ['loose', 'other'];
+  wired.steps[screws].cables = ['laid'];
+  const wires = run({ do: 'merge', step: id(screws) }, wired);
+  ok('merge: the cables of both steps, without the loose end that is laid in the same step now', JSON.stringify(by(wires.doc, id(screws - 1)).cables) === '["other","laid"]' && !('cables' in by(r.doc, id(screws - 1))), JSON.stringify(by(wires.doc, id(screws - 1)).cables));
+  const all = run({ do: 'parts', units: u, from: id(screws), to: id(screws + 1) }, shown);
+  ok('parts: the pictures of a step that goes, go along with its parts', !by(all.doc, id(screws)) && JSON.stringify(by(all.doc, id(screws + 1)).pictures) === JSON.stringify([picA, picB]), JSON.stringify(by(all.doc, id(screws + 1)).pictures));
+  ok('parts: and so do its links', JSON.stringify(by(all.doc, id(screws + 1)).links) === JSON.stringify(shown.steps[screws].links), JSON.stringify(by(all.doc, id(screws + 1)).links));
   const split = run({ do: 'split', step: id(screws - 1) }, r.doc);
   ok('split: the screws get their own step again', split.doc.steps.length === BASE.steps.length && !faults(split.doc).length);
   r = run({ do: 'add', after: id(screws), title: 'Grease the shaft' });
@@ -167,12 +186,17 @@ function pure() {
   ok('way: the distance', Math.abs(Math.hypot(...way({ distance: 77 }).from) - 77) < 0.02);
   ok('way: along an axis', JSON.stringify(way({ axis: '-z', distance: 50 }).from) === '[0,0,-50]');
   ok('way: just appears', way({ appear: true }).motion === 'appear');
+  const bent = structuredClone(BASE);
+  bent.steps[slide].parts[0].via = [[0, 0, 5]];
+  ok('way: a new way in is a straight one, the corners of the old one go', !('via' in run({ do: 'way', step: id(slide), distance: 77 }, bent).doc.steps[slide].parts[0]) && !faults(run({ do: 'way', step: id(slide), flip: true }, bent).doc).length);
   r = run({ do: 'approve', step: id(screws) });
   ok('approve and back', by(r.doc, id(screws)).status === 'approved' && JSON.stringify(run({ do: 'approve', step: id(screws), on: false }, r.doc).doc) === JSON.stringify(BASE));
   r = run({ do: 'set', step: id(screws), title: 'Mine', tools: ['hex-3'] });
   ok('set: recorded in "edited"', by(r.doc, id(screws)).edited.join() === 'title,tools' && by(r.doc, id(screws)).pinned === undefined);
   r = run({ do: 'release', step: id(screws) }, run({ do: 'move', step: id(screws), after: id(screws + 1) }).doc);
   ok('release: the mark is gone', by(r.doc, id(screws)).pinned === undefined);
+  try { run({ do: 'release', chapter: BASE.steps[screws].chapter }, run({ do: 'move', step: id(screws), after: id(screws + 1) }).doc); ok('release a chapter whose steps were moved: it says which', false); }
+  catch (e) { ok('release a chapter whose steps were moved: it says which', /was not moved by hand, but one of its steps was: release \d+\./.test(e.message), e.message); }
 
   const moved = run({ do: 'move', step: id(screws), after: id(screws + 1) }, run({ do: 'approve', step: id(screws) }).doc).doc;
   ok('an approved step that is moved is marked too: put back to proposed, it still keeps its new place', by(moved, id(screws)).status === 'approved' && by(run({ do: 'approve', step: id(screws), on: false }, moved).doc, id(screws)).pinned === true);

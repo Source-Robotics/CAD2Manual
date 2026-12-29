@@ -1,4 +1,4 @@
-"""Correct the extracted model: move, replace, remove or add units, from the list in review/model_fixes.json.
+"""Correct the extracted model: move, replace, remove, join, add or colour units, from the list in review/model_fixes.json.
 
 The CAD is sometimes wrong where the owner knows better (a screw drawn in the wrong hole, the short motor
 where the long one belongs). The extraction is never edited by hand: the corrections are DATA, in
@@ -98,6 +98,17 @@ THE FIXES. Every fix needs "fix" and "why". Unknown fields are refused (a typo m
             For two files drawn along different axes the start is arbitrary: look at the result and set "spin".
 
   { "fix": "remove", "unit": "<id>" }            or "units": [...]
+
+  { "fix": "join", "units": ["<id>", ...], "id": "<new unit id>", "file": "<new CAD file name>", "kind": "device" }
+        several units become ONE, which keeps their shapes, places and colours: a tool that has a manual of its own
+        goes on as one finished piece, and this manual does not build it. The new unit is listed where the first of
+        them was, in its folder and chapter, and belongs to no group. The units it is made of leave the model as
+        removed ones do ("why": "joined into <new unit id>"); a group that loses all its members goes with them.
+        "file" is what the manual makes the part's name from. Rules about the joined units no longer find them.
+
+  { "fix": "colour", "unit": "<id>", "colour": "#rrggbb" | { "like": "<unit id>" } }            or "units": [...]
+        the whole unit in one colour, as it is on the screen, or in the colour that covers most of another unit. Its
+        shape and its place stay as they are.
 
   { "fix": "add", "copy": "<id>", "turn": {...}, "shift": {...}, "id": "<expected id>" }
         a copy of the unit, moved from the original's place the same way as "move" says it.
@@ -735,9 +746,35 @@ class Model:
         self.more = []                           # binary data of meshes that were added, after the extraction's
         self.work = None                         # the work folder (mesh files are looked up in it)
         self.files_used = {}                     # mesh file -> sha1
+        self.joined = False                      # units were joined: meshes nobody uses are left out of model.glb
 
     def binary(self):
         return self.binc + b"".join(self.more)
+
+    def material(self, col):
+        """The material of a colour, made when the model has none like it. -> its index"""
+        js = self.gltf
+        mat = next((i for i, m in enumerate(js["materials"])
+                    if m.get("pbrMetallicRoughness", {}).get("baseColorFactor") == col), None)
+        if mat is None:
+            srgb = [(12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055) for v in col[:3]]
+            new = {"name": "srgb_%02x%02x%02x" % tuple(int(round(min(1.0, max(0.0, v)) * 255)) for v in srgb),
+                   "pbrMetallicRoughness": {"baseColorFactor": col, "metallicFactor": 0.0, "roughnessFactor": 0.6}}
+            if col[3] < 0.999:
+                new["alphaMode"] = "BLEND"
+            js["materials"].append(new)
+            mat = len(js["materials"]) - 1
+        return mat
+
+    def colour(self, c, what):
+        """A colour as the fixes say it -> [red, green, blue, opacity], linear."""
+        if isinstance(c, str) and re.match(r"^#[0-9a-fA-F]{6}$", c):
+            return [linear(int(c[i:i + 2], 16) / 255.0) for i in (1, 3, 5)] + [1.0]
+        if isinstance(c, dict) and set(c) == {"like"}:
+            like = self.item(c["like"], what + ": colour: like: unit")["u"]
+            big = max(self.gltf["meshes"][like["mesh"]]["primitives"], key=lambda q: self.gltf["accessors"][q["indices"]]["count"])
+            return list(self.gltf["materials"][big["material"]]["pbrMetallicRoughness"]["baseColorFactor"])
+        raise Stop("%s: \"colour\" is \"#rrggbb\" or { \"like\": \"<unit id>\" }" % what)
 
     def add_mesh(self, name, prims):
         """A new mesh in the glTF, one primitive per colour [(points, normals, triangles, colour)], in the layout
@@ -768,17 +805,7 @@ class Model:
                 js["accessors"].append(dict({"bufferView": len(js["bufferViews"]) - 1}, **extra))
                 acc.append(len(js["accessors"]) - 1)
             js["buffers"][0]["byteLength"] = at
-            col = [float(v) for v in colour]
-            mat = next((i for i, m in enumerate(js["materials"])
-                        if m.get("pbrMetallicRoughness", {}).get("baseColorFactor") == col), None)
-            if mat is None:
-                srgb = [(12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055) for v in col[:3]]
-                new = {"name": "srgb_%02x%02x%02x" % tuple(int(round(min(1.0, max(0.0, v)) * 255)) for v in srgb),
-                       "pbrMetallicRoughness": {"baseColorFactor": col, "metallicFactor": 0.0, "roughnessFactor": 0.6}}
-                if col[3] < 0.999:
-                    new["alphaMode"] = "BLEND"
-                js["materials"].append(new)
-                mat = len(js["materials"]) - 1
+            mat = self.material([float(v) for v in colour])
             made.append({"attributes": {"POSITION": acc[0], "NORMAL": acc[1]}, "indices": acc[2], "material": mat, "mode": 4})
         js["meshes"].append({"name": name, "primitives": made})
         mi = len(js["meshes"]) - 1
@@ -788,7 +815,57 @@ class Model:
         self._normals[mi] = np.vstack([n for _, n, _, _ in prims]).astype(np.float64)
         return mi
 
+    def primitives(self, mi):
+        """-> [(points, normals, triangles, material)] of a mesh, one per colour, in its own coordinates."""
+        p, tri = self.mesh(mi)
+        js, out, at, k = self.gltf, [], 0, 0
+        for pr in js["meshes"][mi]["primitives"]:
+            np_, nt = js["accessors"][pr["attributes"]["POSITION"]]["count"], js["accessors"][pr["indices"]]["count"] // 3
+            out.append((p[at:at + np_], self._normals[mi][at:at + np_], tri[k:k + nt] - at, pr["material"]))
+            at, k = at + np_, k + nt
+        return out
+
+    def drop_unused(self):
+        """Leave out the meshes no unit has any more, with their data. -> the binary data that stays"""
+        js, whole = self.gltf, self.binary()
+        used = sorted({it["u"]["mesh"] for it in self.items})
+        acc, views, data, at = {}, [], [], 0
+        accessors = []
+        for mi in used:
+            for pr in js["meshes"][mi]["primitives"]:
+                for i in [*pr["attributes"].values(), pr["indices"]]:
+                    if i in acc:
+                        continue
+                    a = dict(js["accessors"][i])
+                    bv = dict(js["bufferViews"][a["bufferView"]])
+                    size = a["count"] * _NC[a["type"]] * np.dtype(_CT[a["componentType"]]).itemsize
+                    start = bv.get("byteOffset", 0) + a.pop("byteOffset", 0)
+                    raw = whole[start:start + size]
+                    bv["byteOffset"], bv["byteLength"] = at, size
+                    a["bufferView"] = len(views)
+                    views.append(bv)
+                    raw += b"\x00" * ((-len(raw)) % 4)
+                    data.append(raw)
+                    at += len(raw)
+                    acc[i] = len(accessors)
+                    accessors.append(a)
+        meshes = [dict(js["meshes"][mi], primitives=[
+            dict(pr, attributes={k: acc[i] for k, i in pr["attributes"].items()}, indices=acc[pr["indices"]])
+            for pr in js["meshes"][mi]["primitives"]]) for mi in used]
+        for it in self.items:
+            it["u"]["mesh"] = it["n"]["mesh"] = used.index(it["u"]["mesh"])
+        js["meshes"], js["accessors"], js["bufferViews"] = meshes, accessors, views
+        js["buffers"][0]["byteLength"] = at
+        return b"".join(data)
+
     # ---- look-ups
+    def free_id(self, uid, what):
+        """Stops when a new unit cannot have this id."""
+        if uid in self.ids() + [o["id"] for o in self.parts.get("omitted", [])] + [g["id"] for g in self.parts.get("groups", [])]:
+            raise Stop("%s: the id %r is taken" % (what, uid))
+        if not re.match(r"^.*-\d+$", uid.rpartition("/")[2]):
+            raise Stop("%s: a unit id ends in an instance number, like %r" % (what, uid + "-1"))
+
     def ids(self):
         return [it["u"]["id"] for it in self.items]
 
@@ -992,6 +1069,83 @@ def fix_remove(model, fix, what, out):
     out["removed"] = ids
 
 
+def fix_join(model, fix, what, out):
+    need(fix, what, ("units", "id", "file", "kind"))
+    ids = id_list(fix, what)
+    if len(ids) < 2:
+        raise Stop("%s: joining needs two units or more" % what)
+    for k in ("id", "file", "kind"):
+        if not isinstance(fix[k], str) or not fix[k].strip():
+            raise Stop("%s: \"%s\" must be a text" % (what, k))
+    new_id = fix["id"]
+    model.free_id(new_id, what)
+    items = [model.item(uid, what + ": unit") for uid in ids]
+    first = min(items, key=model.items.index)
+    by_mat = {}
+    for it in items:
+        m = np.array(it["u"]["matrix"], dtype=np.float64).reshape(4, 4)
+        for p, n, t, mat in model.primitives(it["u"]["mesh"]):
+            g = by_mat.setdefault(mat, [[], [], [], 0])
+            g[0].append(p @ m[:3, :3].T + m[:3, 3])
+            g[1].append(n @ m[:3, :3].T)
+            g[2].append(t + g[3])
+            g[3] += len(p)
+    prims = [(np.vstack(g[0]).astype(np.float32), np.vstack(g[1]).astype(np.float32), np.vstack(g[2]).astype(np.uint32),
+              model.gltf["materials"][mat]["pbrMetallicRoughness"]["baseColorFactor"]) for mat, g in by_mat.items()]
+    mi = model.add_mesh(fix["file"], prims)
+    old = first["u"]
+    u = {"id": new_id, "file": fix["file"], "config": "Default", "kind": fix["kind"], "group": None,
+         "folder": old.get("folder"), "chapter": old.get("chapter"), "treeOrder": old.get("treeOrder", 10 ** 6), "pattern": False,
+         "fixed": False, "virtual": False, "innerParts": sum(int(it["u"].get("innerParts") or 1) for it in items), "mesh": mi,
+         "triangles": int(sum(len(t) for _, _, t, _ in prims)), "matrix": None, "box": None, "centre": None, "joined": ids}
+    new = {"u": u, "n": {"name": new_id, "mesh": mi, "matrix": None, "extras": {"id": new_id, "kind": fix["kind"], "file": fix["file"]}}}
+    model.items.insert(model.items.index(first), new)
+    model.set_pose(new, np.eye(4))
+    for it in items:
+        model.items.remove(it)
+        model.parts.setdefault("omitted", []).append(
+            {"id": it["u"]["id"], "why": "joined into %s" % new_id, "reason": fix["why"], "by": "model_fixes"})
+    gone, left = set(ids), []
+    for g in model.parts.get("groups", []):
+        had = len(g.get("members", []))
+        g["members"] = [x for x in g.get("members", []) if x not in gone]
+        if g["members"] or not had:
+            left.append(g)
+    if "groups" in model.parts:
+        model.parts["groups"] = left
+    model.joined = True
+    out["did"] = ["joined %d units into %s (file %s, kind %s): %d triangles in %d colours, %.1f x %.1f x %.1f mm" % (
+        len(ids), new_id, fix["file"], fix["kind"], u["triangles"], len(prims), *(np.array(u["box"][1]) - np.array(u["box"][0]))),
+        "made of %s" % ", ".join(ids)]
+    out["added"], out["changed"], out["removed"] = [new_id], [new_id], []
+    out["joined"] = ids
+
+
+def hex_of(c):
+    """A colour of the glTF (linear) as the fixes write it."""
+    return "#%02x%02x%02x" % tuple(int(round(min(1.0, max(0.0, 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)) * 255)) for v in c[:3])
+
+
+def fix_colour(model, fix, what, out):
+    need(fix, what, ("colour",), ("unit", "units"))
+    ids = id_list(fix, what)
+    items = [model.item(uid, what + ": unit") for uid in ids]
+    mat = model.material(model.colour(fix["colour"], what))
+    meshes, painted = model.gltf["meshes"], {}
+    for it in items:                                     # a mesh may belong to several units: the others keep theirs
+        mi = it["u"]["mesh"]
+        if mi not in painted:
+            meshes.append(dict(meshes[mi], primitives=[dict(pr, material=mat) for pr in meshes[mi]["primitives"]]))
+            painted[mi] = len(meshes) - 1
+            model.mesh(mi)                               # the same shape: what is known of it holds for the painted one
+            model._mesh[painted[mi]], model._normals[painted[mi]] = model._mesh[mi], model._normals[mi]
+        it["u"]["mesh"] = it["n"]["mesh"] = painted[mi]
+    out["did"] = ["%s: now %s%s" % (", ".join(ids), model.gltf["materials"][mat].get("name", "the colour").replace("srgb_", "#"),
+                                    ", like %s" % fix["colour"]["like"] if isinstance(fix["colour"], dict) else "")]
+    out["changed"] = ids
+    out["colour"] = hex_of(model.gltf["materials"][mat]["pbrMetallicRoughness"]["baseColorFactor"])
+
+
 def next_id(model, uid):
     """The id a copy of `uid` gets: the same name with the next instance number nobody has or had."""
     head, _, leaf = uid.rpartition("/")
@@ -1072,11 +1226,7 @@ def fix_add_mesh(model, fix, what, out):
         if not isinstance(fix[k], str) or not fix[k].strip():
             raise Stop("%s: \"%s\" must be a text" % (what, k))
     new_id = fix["id"]
-    taken = model.ids() + [o["id"] for o in model.parts.get("omitted", [])] + [g["id"] for g in model.parts.get("groups", [])]
-    if new_id in taken:
-        raise Stop("%s: the id %r is taken" % (what, new_id))
-    if not re.match(r"^.*-\d+$", new_id.rpartition("/")[2]):
-        raise Stop("%s: a unit id ends in an instance number, like %r" % (what, new_id + "-1"))
+    model.free_id(new_id, what)
     # ---- the file: inside the work folder, an STL or a STEP
     root = os.path.realpath(model.work)
     full = os.path.realpath(os.path.join(root, fix["mesh"]))
@@ -1114,17 +1264,9 @@ def fix_add_mesh(model, fix, what, out):
         raise Stop("%s: %s measures %.4g x %.4g x %.4g; the model is in millimetres and %.0f mm across. Is the file in metres "
                    "(\"scale\": 1000) or inches (\"scale\": 25.4)?" % (what, name, *size, whole))
     # ---- colour
-    colour = [0.6, 0.6, 0.6, 1.0]
-    c = fix.get("colour")
-    if isinstance(c, str) and re.match(r"^#[0-9a-fA-F]{6}$", c):
-        colour = [linear(int(c[i:i + 2], 16) / 255.0) for i in (1, 3, 5)] + [1.0]
-    elif isinstance(c, dict) and set(c) == {"like"}:
-        like = model.item(c["like"], what + ": colour: like: unit")["u"]
-        pr = model.gltf["meshes"][like["mesh"]]["primitives"]
-        big = max(pr, key=lambda q: model.gltf["accessors"][q["indices"]]["count"])
-        colour = list(model.gltf["materials"][big["material"]]["pbrMetallicRoughness"]["baseColorFactor"])
-    elif c is not None:
-        raise Stop("%s: \"colour\" is \"#rrggbb\" or { \"like\": \"<unit id>\" }" % what)
+    colour = [0.6, 0.6, 0.6, 1.0] if fix.get("colour") is None else model.colour(fix["colour"], what)
+    if fix.get("colour") is not None:
+        out["colour"] = hex_of(colour)
     # ---- where it is listed
     parts = model.parts
     if "group" in fix and fix["group"] not in [g["id"] for g in parts.get("groups", [])]:
@@ -1153,7 +1295,7 @@ def fix_add_mesh(model, fix, what, out):
         m, more = onto(model, fix["onto"], p, tri, what, normals)
         lines += more
     if step:
-        if c is not None:                                # one colour for all of it, as the fix says
+        if fix.get("colour") is not None:                # one colour for all of it, as the fix says
             prims = [(p, normals, tri, colour)]
         prims = [(q.astype(np.float32), n.astype(np.float32), t.astype(np.uint32), k) for q, n, t, k in prims]
     else:
@@ -1359,7 +1501,7 @@ def fix_replace(model, fix, what, out):
     out["changed"] = [uid]
 
 
-KINDS = {"move": fix_move, "replace": fix_replace, "remove": fix_remove, "add": fix_add}
+KINDS = {"move": fix_move, "replace": fix_replace, "remove": fix_remove, "join": fix_join, "add": fix_add, "colour": fix_colour}
 
 
 # ====================================================================== the checks
@@ -1390,6 +1532,18 @@ def neighbours(model, uid):
 def compare(before, after, uid):
     """What one touched unit shares and touches, extraction against result."""
     was = neighbours(before, uid) if uid in before.ids() else ({}, [])
+    parts = after.item(uid)["u"].get("joined", []) if uid in after.ids() else []
+    if parts:                                            # what its parts shared and touched before they were one
+        had, near = {}, set()
+        for x in parts:
+            if x in before.ids():
+                s, t = neighbours(before, x)
+                near |= set(t) - set(parts)
+                for other, (v, thick) in s.items():
+                    if other not in parts:
+                        v0, thick0 = had.get(other, (0.0, 0.0))
+                        had[other] = [round(v0 + v, 3), max(thick0, thick)]
+        was = (had, sorted(near))
     now = neighbours(after, uid) if uid in after.ids() else ({}, [])
     src = after.item(uid)["u"].get("copyOf") if uid in after.ids() else None
     ref = neighbours(before, src)[0] if src and src in before.ids() else {}
@@ -1576,7 +1730,8 @@ def run(args):
     if not faithful:
         print("note: the extraction is not formatted as this tool writes; the corrected files hold the same data in this tool's format")
 
-    glb1, parts1 = glb_bytes(after.gltf, after.binary()), parts_bytes(after.parts, newline)
+    binary = after.drop_unused() if after.joined else after.binary()
+    glb1, parts1 = glb_bytes(after.gltf, binary), parts_bytes(after.parts, newline)
     rep1 = (json.dumps(report, indent=1) + "\n").encode("utf-8")
     if args.check:
         print("--check: nothing written (model.glb would be %d bytes, sha1 %s; parts.json sha1 %s)" % (len(glb1), sha1(glb1)[:12], sha1(parts1)[:12]))

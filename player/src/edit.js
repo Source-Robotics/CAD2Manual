@@ -239,7 +239,7 @@ class Draft {
 
   /** A step without parts that a rule makes is taken out: remembered, or the planner would bring it back. */
   takeOut(s, chapter = s.chapter) {
-    if (s.added || ((s.parts || []).length && !/^the owner's rule: /.test(s.why || ''))) return;      // one that was given parts before is still the rule's
+    if (s.added || ((s.parts || []).length && !/^(the owner's rule|the rule of [^\n]+?): /.test(s.why || ''))) return;      // one that was given parts before is still the rule's
     this.doc.taken_out = [...(this.doc.taken_out || []), { chapter, title: s.title || '', step: s.id }];
   }
 }
@@ -365,6 +365,7 @@ const EDITS = {
         out.push(d.entry(p, { units: take }));
         left.push(d.entry(p, { units: p.units.filter((u) => !picked.has(u)) }));
       }
+      if (left.length) for (const list of [out, left]) list.forEach((p, k) => { if (p.with) { list[k] = d.entry(p, {}); delete list[k].with; } });      // what came in together is apart now
       d.pending = d.pending || [];
       d.pending.push({ s, i, left });
     }
@@ -459,6 +460,13 @@ const EDITS = {
     const notes = join(p.notes || [], s.notes || []);
     p.notes = notes.filter((n, k) => notes.findIndex((m) => m.text === n.text && m.kind === n.kind) === k);
     p.flags = [...new Set(join(p.flags || [], s.flags || []))];
+    const pictures = join(p.pictures || [], s.pictures || []);
+    if (pictures.length) p.pictures = pictures.filter((x, k) => pictures.findIndex((y) => y.file === x.file) === k);
+    const links = join(p.links || [], s.links || []);
+    if (links.length) p.links = links.filter((x, k) => links.findIndex((y) => y.url === x.url) === k);
+    const ways = d.doc.cables || [], cables = [...new Set(join(p.cables || [], s.cables || []))];
+    const gone = new Set(ways.filter((c) => c && cables.includes(c.id)).map((c) => c['instead of']));      // a loose end whose place is taken in the same step now
+    if (cables.length) p.cables = cables.filter((id) => !gone.has(id));
     if (s.show || p.show) p.show = [...new Set([...(p.show || []), ...(s.show || [])])];
     const edited = [...new Set([...(p.edited || []), ...(s.edited || [])])];
     if (edited.length) p.edited = EDITABLE.filter((f) => edited.includes(f));
@@ -498,7 +506,8 @@ const EDITS = {
     d.takeOut(s);
     d.steps.splice(i, 1);
     d.go = d.steps[Math.min(i, d.steps.length - 1)].id;
-    d.says.push(`${cap(d.name(s))} is gone.`);
+    const n2 = (s.cables || []).length;
+    d.says.push(`${cap(d.name(s))} is gone${n2 ? `, and with it the ${n2 === 1 ? 'cable' : n2 + ' cables'} it lays` : ''}.`);
   },
 
   way(d, e) {
@@ -516,12 +525,14 @@ const EDITS = {
       if (m && take.length < p.units.length) refuse(`${cap(d.name(s))} mounts ${d.built(m.source)} as one piece: all of it comes in the same way.`);
       const way = d.wayOf(p, take, e);
       said = way.said;
-      const same = way.motion === (p.motion === 'appear' ? 'appear' : 'slide') && way.from.every((x, k) => Math.abs(x - (p.from || [0, 0, 0])[k]) < 1e-9);
+      const same = !p.via && way.motion === (p.motion === 'appear' ? 'appear' : 'slide') && way.from.every((x, k) => Math.abs(x - (p.from || [0, 0, 0])[k]) < 1e-9);
       if (same) { parts.push(p); continue; }
       changed = true;
       const fields = { from: way.from, motion: way.motion, spin: way.motion === 'slide' && (p.spin === true || (p.motion === 'appear' && take.every((u) => (d.byId.get(u) || {}).kind === 'fastener'))) };
       if (take.length < p.units.length) parts.push(d.entry(p, { units: p.units.filter((u) => !picked.has(u)) }));
-      parts.push(d.entry(p, { ...fields, units: take }));
+      const turned = d.entry(p, { ...fields, units: take });
+      delete turned.via; delete turned.with;                  // the new way is a straight one of its own
+      parts.push(turned);
     }
     if (!changed) return;
     const c = d.own(i);
@@ -556,7 +567,11 @@ const EDITS = {
   release(d, e) {
     if (isStep(e.chapter)) {
       const k = d.chapterAt(e.chapter);
-      if (!d.doc.chapters[k].pinned) return;
+      if (!d.doc.chapters[k].pinned) {
+        const mine = d.steps.map((s, i) => (s.chapter === d.doc.chapters[k].id && s.pinned && !s.added ? i + 1 : 0)).filter(Boolean);
+        if (mine.length) refuse(`The chapter ${d.chapterName(d.doc.chapters[k].id)} itself was not moved by hand, but ${mine.length === 1 ? 'one of its steps was' : `${mine.length} of its steps were`}: release ${mine.join(',')}.`);
+        return;
+      }
       delete d.ownChapter(k).pinned;
       d.says.push(`The next plan decides again where the chapter ${d.chapterName(d.doc.chapters[k].id)} goes.`);
       return;
@@ -696,9 +711,13 @@ function dropEmpty(d, ids, to) {
     const i = d.steps.findIndex((s) => s.id === id);
     if (i < 0) continue;
     const s = d.steps[i];
-    const own = (s.notes || []).filter((n) => n && (n.confirmed || n.source === 'owner'));
+    const own = (s.notes || []).filter((n) => n && (n.confirmed || !['inferred', undefined, null].includes(n.source)));
     const k = to ? d.steps.findIndex((x) => x.id === to.id) : -1;
     if (own.length && k >= 0) { const c = d.own(k); c.notes = [...(c.notes || []), ...own]; }
+    const seen = (s.pictures || []).filter((x) => k >= 0 && !(d.steps[k].pictures || []).some((y) => y.file === x.file));
+    if (seen.length) { const c = d.own(k); c.pictures = [...(c.pictures || []), ...seen]; }
+    const pages = (s.links || []).filter((x) => k >= 0 && !(d.steps[k].links || []).some((y) => y.url === x.url));
+    if (pages.length) { const c = d.own(k); c.links = [...(c.links || []), ...pages]; }
     d.steps.splice(d.steps.findIndex((x) => x.id === id), 1);
     d.says.push(`${cap(d.name(s))} has no parts left and is gone.`);
   }

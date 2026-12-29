@@ -12,7 +12,8 @@ Writes <work>/steps.json         the steps contract (version 1) the player reads
                                  pre-assembly, a part prepared with its inserts) carries "result": what that thing is
                                  called, a short noun phrase without article ("slide", "table assembly").
                                  From the owner's rules (see MODULES) also: a step with "parts": [] (an action; it may
-                                 carry "show": chapter ids whose finished work is shown for this step only), a step
+                                 carry "show": chapter ids whose finished work is shown for this step only, and "places":
+                                 where each stands for this step, when a rule puts them in a row), a step
                                  "Start with the <module>" that lists a module built by an earlier chapter, and a
                                  chapter with "optional": the condition under which it is built
        <work>/plan_report.json   what was decided, what was checked, what failed, what is doubtful, and what became
@@ -125,6 +126,8 @@ FLAGS. Four kinds are serious, at most one per step and kind, written with the n
 
 RULES: <work>/review/rules.json
   { "version": 1, "rules": [ { "rule": "<kind>", ... , "why": "free text, kept for the reader" } ] }
+  "by": "<who or what says it>" in a rule, or once beside "version" for every rule that has none of its own: the notes it
+  writes then carry that source and are not confirmed ("by": "assembly guide, step 4"). Without it they are the owner's word.
   A part is named by its unit id ("Back_plate-1": that one instance) or by its CAD file name ("Back_plate":
   every instance of the file). A sub-assembly is named by its id in parts.json or by its chapter name.
   Every rule ends in plan_report.json under "rules" as "applied" or "not applied" with the reason; a rule the
@@ -138,7 +141,7 @@ RULES: <work>/review/rules.json
     {"rule": "thread as drawn", "named": 4}   {"rule": "thread as named", "named": 4}
                                                                      screws named M4 but drawn thinner: which is right
     {"rule": "tools", "show": false}                                 no tools in any step
-    {"rule": "build", "group": "<sub-assembly>", "where": "bench" | "in place"}
+    {"rule": "build", "group": "<sub-assembly>", "where": "bench" | "in place", "name": "what the manual calls it (optional)"}
     {"rule": "build", "unit": "<part>", "where": "in place"}         left out of the bench build, fitted after the mount
     {"rule": "pre-assembly", "part": "<one of its parts>", "allow": false}   these parts go on one by one
     {"rule": "overlap meant", "part": "<part>", "why": "..."}        its BLOCKED flag goes, an info note stays
@@ -150,9 +153,32 @@ RULES: <work>/review/rules.json
                                                                      with "show": false the step gets no note (what was
                                                                      measured is in plan_report.json only)
     {"rule": "step", "part": "<part>" | "units": [...], "title": "...", "text": "...", "tools": [...], "note": "...",
-     "from": [x, y, z]}                                              any of the five; "from": the side the parts come from, in
+     "warning": "...", "pictures": [{"file": "pictures/<name>.jpg", "text": "what it shows"}, ...],
+     "links": [{"url": "https://...", "text": "what opens"}, ...],
+     "cables": ["<id of a cable rule>", ...],
+     "from": [x, y, z], "away": 40, "path": [[x, y, z], ...], "view": [x, y, z],
+     "held off": {"units": [...], "by": [x, y, z]},
+     "look_at": "<part>" | [parts]}                                  any of the eleven; "warning": a note that stands out;
+                                                                     "pictures": your own photos and drawings (png, jpg, webp),
+                                                                     from the folder "pictures" of the work folder, in the order
+                                                                     given; "links": web pages the reader can open from the
+                                                                     step, in the order given; "from": the side the parts come from, in
                                                                      CAD axes ([1, 0, 0]: from +x). It is shown also when it
-                                                                     is not free, with the usual flag; screws keep their axis
+                                                                     is not free, with the usual flag; screws keep their axis;
+                                                                     "away", with "from": how far out it starts, in mm, for
+                                                                     a part that starts inside another one;
+                                                                     "path", instead of "from": a way in with corners. The
+                                                                     points it goes through, start first, each as an offset
+                                                                     in mm from its place, CAD axes: [[0, 70, -2], [0, 0, -2]]
+                                                                     comes down 2 mm beside its place, then moves over.
+                                                                     Every stretch is measured like a straight way in;
+                                                                     "held off", with "from": these units of the step come in
+                                                                     together with the others, but held this much (mm, CAD axes)
+                                                                     beside their place, and settle when the others are home: a
+                                                                     shaft that is lifted until it is over its hole;
+                                                                     "view": the side the reader looks from, in CAD axes;
+                                                                     "look_at", with "view": the parts the picture frames, for
+                                                                     a step that would show the whole machine from far away
     {"rule": "belt", "part": "<belt>", "when": "after pulleys" | "with motor" | "before driven pulley" | "before housing"}
     {"rule": "inserts", "where": "with part" | "preparation" | "fitted"}
     {"rule": "no lesson", "then": "<cover or board>"}                do not put other parts before it (undoes pass 7)
@@ -163,7 +189,30 @@ RULES: <work>/review/rules.json
     {"rule": "action", "title": "...", "text": "...", "tools": [...], "when": "first", "show": [module names]}
     {"rule": "action", "title": "...", "text": "...", "after": "<part>"}                            a step without parts;
                                                                      with "mounted": true it stands after the last step that
-                                                                     carries the part (the finished tool goes on the machine)
+                                                                     carries the part (the finished tool goes on the machine).
+                                                                     Both also take "note", "warning", "pictures", "links",
+                                                                     "cables", "view" and "look_at", as "step" does
+                                                                     "arrange": "row", with "show" and "view": what "show" names
+                                                                     stands side by side in the picture, all turned one way
+    {"rule": "cable", "id": "j5-to-j4-power", "name": "Power cable, 20 cm", "on": "<unit id>", "points": [[x, y, z], ...],
+     "d": 4, "colour": "#d0342c", "label": "to J4", "label at": 1, "continues": "<id>", "instead of": "<id>"}
+                                                                     a cable to draw: "points" is its way in mm, CAD axes, from the
+                                                                     part it starts at ("on"); it is in the picture wherever that
+                                                                     part is, and moves with it. A step lays it with
+                                                                     "cables": ["<id>", ...] in its "step" or "action" rule: there
+                                                                     it grows along its way, or comes in with the part it starts at
+                                                                     when that part slides in in the same step, with "label" beside
+                                                                     the point "label at" (0 its start, 1 its end). "continues":
+                                                                     this piece leads that one on (no new part); "instead of": that
+                                                                     piece goes away (a loose end that now lies in its channel).
+                                                                     "new part": true counts such a piece all the same (an extension
+                                                                     that is plugged on). "held": true: the end away from the part
+                                                                     stays in its place while the part comes in, and what leads the
+                                                                     cable on there is in the picture from the start. The way is taken as it is said: whether it
+                                                                     is free is not checked
+    {"rule": "cover", "links": [{"url": "https://...", "text": "..."}, ...], "tips": ["one sentence", ...]}
+                                                                     the first page of the manual: web pages for the whole project
+                                                                     (parts list, print files), and tips of this manual
     {"rule": "last", "part": "<part>"}                               it goes on as late as its chapter allows
     {"rule": "optional", "units": [unit ids], "after": "<chapter>", "title": "...", "condition": "one sentence"}
     {"rule": "start", "part": "<part>"}                              the build starts with this part (and with its chapter)
@@ -279,6 +328,7 @@ RE-PLANNING (what survives a new run; --fresh ignores the saved file):
   - A steps.json without history/as-planned.json beside it (made before this existed, copied in, written by hand)
     is not re-planned blindly: nothing is written until --baseline names the untouched proposal it was reviewed
     from, or "--baseline none" accepts that edits without the mark and moved steps cannot be seen.
+  - "title" (the name of the manual) and "logo" of the saved file are kept as they are.
   - Every edit that cannot be kept is printed and listed in plan_report.json under "edits_lost" with the reason.
   - Nothing is written, and the exit code is 2, when the saved file cannot be read, when units would be missing
     or placed twice, or when a chapter of the saved file would lose all its steps for a reason other than the
@@ -771,33 +821,37 @@ class Geometry:
         return self.level_cache[key]
 
     # ------------------------------------------------------------------ how deep a path cuts
-    def depth(self, a, d, dist, b):
-        """How deep (mm) unit a cuts into unit b somewhere on its way along unit vector d, from home out to
+    def depth(self, a, d, dist, b, base=None):
+        """How deep (mm) unit a cuts into unit b somewhere on its way along unit vector d, from home (or from the
+        offset `base`: a stretch further out of a way in with corners) out to
         `dist`, beyond what the two share in the assembled pose. -> (depth, distance from home where it is
         deepest). The depth is the largest distance from a point of one surface that lies inside the other
         solid to that other solid's surface, at full size (no shrinking). A screw running in a hole drawn
         0.3 mm too small reads 0.3; a motor pushed through a wall reads the wall. Cached."""
         key = (a, round(float(d[0]), 4), round(float(d[1]), 4), round(float(d[2]), 4), round(float(dist), 1), b)
+        if base is not None:
+            key = (a,) + tuple(round(float(x), 4) for x in np.concatenate([d, base])) + (round(float(dist), 1), b)
         if key in self.depth_cache:
             return tuple(self.depth_cache[key])
-        res = self._depth(a, d, dist, b)
+        res = self._depth(a, d, dist, b, base)
         # rounded before it is used, not only before it is stored: a run that measures and a run that reads the
         # cache must see the same number, or a depth near a limit could be judged differently the second time
         res = (round(float(res[0]), 3), round(float(res[1]), 1))
         self.depth_cache[key] = list(res)
         return res
 
-    def _depth(self, a, d, dist, b):
+    def _depth(self, a, d, dist, b, base=None):
+        base = np.zeros(3) if base is None else np.asarray(base, dtype=np.float64)
         alo, ahi = self.box[a]
         blo, bhi = self.box[b]
         sweep = d * dist
-        if np.any(np.minimum(alo, alo + sweep) > bhi + 0.01) or np.any(np.maximum(ahi, ahi + sweep) < blo - 0.01):
+        if np.any(np.minimum(alo, alo + sweep) + base > bhi + 0.01) or np.any(np.maximum(ahi, ahi + sweep) + base < blo - 0.01):
             return 0.0, 0.0
         rest, other = self.light[a], self.light[b]
         step = max(1.0, dist / 60.0)
         poses = []
         for t in list(np.arange(0.5, dist, step)) + [dist]:
-            s = d * t
+            s = base + d * t
             if np.any(alo + s > bhi) or np.any(ahi + s < blo):
                 continue
             self.stats["booleans"] += 2
@@ -814,7 +868,7 @@ class Geometry:
         pick = poses[:2] + ([poses[len(poses) // 2]] if len(poses) > 4 else [])
         best = (0.0, 0.0)
         for _, t, x in pick:
-            moved = rest.translate(tuple(d * t))
+            moved = rest.translate(tuple(base + d * t))
             bb = x.bounding_box()
             lo, hi = np.array(bb[:3]) - 25.0, np.array(bb[3:]) + 25.0
             box = m3.Manifold.cube(tuple(hi - lo)).translate(tuple(lo))
@@ -1417,9 +1471,9 @@ BELT_WHEN = TOPICS["belt"]
 INSERT_WHERE = TOPICS["inserts"]
 RULE_KINDS = ("before", "name", "chapter order", "screw", "build", "pre-assembly", "accept", "overlap meant", "step",
               "belt", "inserts", "tools", "screw heads", "thread as drawn", "thread as named", "no lesson", "sides",
-              "module", "action", "last", "optional", "start", "motors", "covers last")
+              "module", "action", "last", "optional", "start", "motors", "covers last", "cable", "cover")
 # Rules that do not say how the thing is built: with only these in rules.json the general questions of a first plan are still open.
-NOT_THE_ORDER = ("name", "screw", "screw heads", "thread as drawn", "thread as named", "tools", "step", "sides", "overlap meant", "accept")
+NOT_THE_ORDER = ("name", "screw", "screw heads", "thread as drawn", "thread as named", "tools", "step", "sides", "overlap meant", "accept", "cable", "cover")
 BACKWARDS = re.compile(r"^\W*(no\W+)?((in )?the )?(other way (a)?round|reversed?|reversed? order|backwards|opposite( order)?|from the other end)\W*$", re.I)
 START_WORDS = re.compile(r"\b(no|i|we|the|a|start|starts|begin|begins|build|first|with|at|from|chapter|it|is|comes|goes|and|then|rest)\b", re.I)
 TEXT_RULE = ("the planner cannot read free text. Write it as a rule into review/rules.json "
@@ -1632,6 +1686,134 @@ def rules_from_answer(qid, ans, cad="SolidWorks"):
     return None
 
 
+PICTURES = "pictures"                                    # the folder of the work folder that holds the owner's own pictures
+PICTURE_TYPES = (".png", ".jpg", ".jpeg", ".webp")
+VIEW_RULE = "\"view\" is a direction, three numbers in CAD axes: with [1, 0, 0] the reader looks from the +x side"
+
+
+def is_picture(path):
+    """By what is in the file, not by its name: a phone photo (HEIC) that was only renamed shows nowhere."""
+    with open(path, "rb") as f:
+        head = f.read(12)
+    return head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+
+
+def pictures_of(said, work):
+    """The owner's own pictures as a rule names them -> (the list for the steps file, None) or (None, why not). A name must be
+    written as the file is: most web servers tell capitals from small letters."""
+    how = "\"pictures\" is a list: [{\"file\": \"%s/<name>.jpg\", \"text\": \"what it shows\"}]" % PICTURES
+    if not isinstance(said, list) or not said:
+        return None, how
+    out = []
+    for x in said:
+        if not isinstance(x, dict) or not isinstance(x.get("file"), str) or not isinstance(x.get("text", ""), str) or set(x) - {"file", "text"}:
+            return None, how
+        name = x["file"].replace("\\", "/")
+        way = name.split("/")
+        if len(way) < 2 or way[0] != PICTURES or any(w in ("", ".", "..") for w in way) or re.search(r"[\x00-\x1f:]", name) or not name.lower().endswith(PICTURE_TYPES):
+            return None, "%r: a picture is a png, jpg or webp file in the folder \"%s\" of the work folder, written as \"%s/<name>.jpg\"" % (x["file"], PICTURES, PICTURES)
+        at = work
+        for w in way if work else ():
+            if not os.path.isdir(at) or w not in os.listdir(at):
+                return None, "there is no picture %s in the work folder" % name
+            at = os.path.join(at, w)
+        if work and not os.path.isfile(at):
+            return None, "%s is not a file" % name
+        if work and not is_picture(at):
+            return None, "%s is no png, jpg or webp inside, whatever its name says: open it and save it as jpg" % name
+        out.append({"file": name, "text": x.get("text", "").strip()})
+    return out, None
+
+
+def links_of(said):
+    """The web pages a rule names -> (the list for the steps file, None) or (None, why not)."""
+    if not isinstance(said, list) or not said or any(not isinstance(x, dict) or set(x) - {"url", "text"} or not isinstance(x.get("url"), str) or
+                                                     not isinstance(x.get("text", ""), str) for x in said):
+        return None, "\"links\" is a list: [{\"url\": \"https://...\", \"text\": \"what opens\"}]"
+    for x in said:
+        if not re.fullmatch(r"https?://[^\s/\"<>\\]+(/[^\s\"<>\\]*)?", x["url"].strip()):
+            return None, "%r: a link is a whole web address without spaces, with https:// in front" % x["url"]
+    return [{"url": x["url"].strip(), "text": x.get("text", "").strip()} for x in said], None
+
+
+CABLE_FIELDS = {"rule", "why", "by", "id", "name", "label", "label at", "colour", "d", "points", "on", "continues", "instead of", "new part", "held"}
+
+
+def cable_of(r, units):
+    """A cable a rule draws -> (its record for the steps file, None) or (None, why not)."""
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    more = sorted(set(r) - CABLE_FIELDS)
+    if more:
+        return None, "a cable has no field %s" % ", ".join(repr(x) for x in more)
+    if not isinstance(r.get("id"), str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", r["id"]):
+        return None, "a cable needs an \"id\" of small letters, digits and hyphens (\"j5-to-j4-power\"): the steps name it by that"
+    if not str(r.get("name") or "").strip():
+        return None, "a cable needs a \"name\": what the parts list calls it"
+    if r.get("on") not in units:
+        return None, "\"on\" is the unit id of the part the cable starts at (%r is none): the cable is in the picture wherever that part is" % r.get("on")
+    pts = r.get("points")
+    if not isinstance(pts, list) or not 2 <= len(pts) <= 400 or not all(isinstance(q, list) and len(q) == 3 and all(num(x) for x in q) for q in pts):
+        return None, "\"points\" is the way of the cable: 2 to 400 points, each three numbers in mm, CAD axes, from the part it starts at to its end"
+    if any(float(np.linalg.norm(np.subtract(a, b))) < 0.01 for a, b in zip(pts, pts[1:])):
+        return None, "two neighbours in \"points\" are the same place"
+    if not num(r.get("d", 3)) or not 0.3 <= r.get("d", 3) <= 60:
+        return None, "\"d\" is the thickness of the cable in mm, 0.3 to 60"
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(r.get("colour") or "#3b4048")):
+        return None, "\"colour\" is written like \"#d0342c\""
+    if "label at" in r and not (num(r["label at"]) and 0 <= r["label at"] <= 1):
+        return None, "\"label at\" says where along the cable the label points: 0 is its start, 1 its end"
+    for f, what in (("new part", "a piece that leads another on and is a part of its own all the same"), ("held", "a cable whose other end stays where it is while the part it starts at comes in")):
+        if f in r and r[f] is not True:
+            return None, "\"%s\" is true for %s; else leave it out" % (f, what)
+    out = {"id": r["id"], "name": str(r["name"]).strip(), "d": r.get("d", 3), "colour": str(r.get("colour") or "#3b4048"), "on": r["on"]}
+    for f in ("label", "label at", "continues", "instead of"):
+        if r.get(f) not in (None, ""):
+            out[f] = r[f].strip() if isinstance(r[f], str) else r[f]
+    out.update((f, True) for f in ("new part", "held") if r.get(f))
+    out["points"] = [[round(float(x), 2) + 0.0 for x in q] for q in pts]
+    return out, None
+
+
+PATH_POINTS = 6         # corners a way in may have, its start included
+
+
+def is_path(v):
+    """The points of a way in: lists of three numbers in mm, no two neighbours the same, the last one not the part's place."""
+    if not isinstance(v, list) or not 1 <= len(v) <= PATH_POINTS:
+        return False
+    if not all(isinstance(q, list) and len(q) == 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) <= 2000 for x in q) for q in v):
+        return False
+    ends = [np.array(q, dtype=np.float64) for q in v] + [np.zeros(3)]
+    return all(float(np.linalg.norm(a - b)) > 0.01 for a, b in zip(ends, ends[1:]))
+
+
+def held_off(r, units):
+    """What is wrong with the "held off" of a step rule for these units, or None."""
+    h = r["held off"]
+    if not isinstance(h, dict) or set(h) != {"units", "by"} or not isinstance(h["units"], list) or not h["units"] or not is_path([h["by"]]):
+        return "\"held off\" names some units of the step and how far they are held beside their place, in mm: {\"units\": [\"shaft-1\"], \"by\": [0, 0, 5]}"
+    if "from" not in r:
+        return "\"held off\" goes with \"from\": the side that all parts of the step come from"
+    if not set(h["units"]) < set(units):
+        return "\"held off\" names units of this step, and not all of them: the others go straight to their place"
+    return None
+
+
+def is_direction(v):
+    return (isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v) and any(v))
+
+
+def said_by(rule):
+    """Whose word a rule is: the owner's, unless "by" names a document, a measurement or somebody else. Only the owner's is confirmed."""
+    by = rule.get("by")
+    return {"source": by.strip(), "confirmed": False} if isinstance(by, str) and by.strip() else {"source": "owner", "confirmed": True}
+
+
+def notes_said(rule):
+    """What a rule adds to the notes of a step: the warning first."""
+    return [dict({"kind": kind, "text": str(rule[key])}, **said_by(rule)) for key, kind in (("warning", "warning"), ("note", "info")) if rule.get(key)]
+
+
 class Rules:
     """What the owner decided: review/rules.json (written by hand)
     and review/answers.json (written by the player). Both become the same rule records; every record ends
@@ -1651,6 +1833,7 @@ class Rules:
         self.groups = list(parts["groups"])
         self.chapters = list(parts["chapters"])
         self.cad = cad_of(parts)
+        self.work = None             # the work folder (the owner's pictures are looked up in it)
 
     def add(self, rule, source, qid=None):
         it = {"source": source, "question": qid, "rule": rule, "error": None, "state": None, "note": ""}
@@ -1660,9 +1843,12 @@ class Rules:
     def load(self, review_dir, skip=()):
         """`skip`: question ids whose answers are left out, for the plan that shows what an answer changed. A file that cannot be
         read stops the plan (Refused); one entry of it that is no rule or no answer is reported and the others are followed."""
-        for i, r in enumerate((read_review(os.path.join(review_dir, "rules.json"), ("rules", list)) or {}).get("rules", [])):
+        self.work = os.path.dirname(os.path.abspath(review_dir))
+        doc = read_review(os.path.join(review_dir, "rules.json"), ("rules", list)) or {}
+        by = {"by": doc["by"]} if doc.get("by") else {}         # whose word the rules of this file are, where a rule does not say
+        for i, r in enumerate(doc.get("rules", [])):
             if isinstance(r, dict) and isinstance(r.get("rule"), str):
-                self.add(dict(r), "rules.json #%d" % (i + 1))
+                self.add(dict(by, **r), "rules.json #%d" % (i + 1))
             else:
                 self.problems.append("rules.json #%d is not a rule: it must be an object with \"rule\": one of %s" % (i + 1, ", ".join(RULE_KINDS)))
         for qid, ans in (read_review(os.path.join(review_dir, "answers.json"), ("answers", dict)) or {}).get("answers", {}).items():
@@ -1682,6 +1868,19 @@ class Rules:
             if state:
                 self.settled[qid] = (state, note)
         self.prepare()
+
+    def look_at(self, r):
+        """The parts a rule wants in the picture -> (unit ids, what is wrong or None)."""
+        names = r["look_at"] if isinstance(r["look_at"], list) else [r["look_at"]]
+        if "view" not in r or not names or not all(isinstance(x, str) and x.strip() for x in names):
+            return None, "\"look_at\" goes with \"view\": a part, or a list of parts, that the picture frames"
+        out = []
+        for x in names:
+            found = self.units_of(x)
+            if not found:
+                return None, "\"look_at\" names %r, and the model has no such part" % x
+            out += [u for u in found if u not in out]
+        return out, None
 
     def units_of(self, ref):
         if not isinstance(ref, str) or not ref:
@@ -1826,11 +2025,26 @@ class Rules:
                 it["units"] = us
                 if not us or gone:
                     it["error"] = none % (gone[0] if gone else (r.get("part") or r.get("unit")))
-                elif not any(f in r for f in ("title", "text", "tools", "note", "from")):
-                    it["error"] = "a step rule needs at least one of \"title\", \"text\", \"tools\", \"note\", \"from\""
-                elif "from" in r and not (isinstance(r["from"], list) and len(r["from"]) == 3 and all(
-                        isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in r["from"]) and any(r["from"])):
+                elif not any(f in r for f in ("title", "text", "tools", "note", "warning", "pictures", "links", "from", "path", "view", "cables")):
+                    it["error"] = "a step rule needs at least one of \"title\", \"text\", \"tools\", \"note\", \"warning\", \"pictures\", \"links\", \"cables\", \"from\", \"path\", \"view\""
+                elif "path" in r and ("from" in r or "away" in r):
+                    it["error"] = "\"path\" says the whole way in: leave out \"from\" and \"away\""
+                elif "path" in r and not is_path(r["path"]):
+                    it["error"] = "\"path\" is a list of 1 to %d points, start first, each three numbers in mm from the part's place, CAD axes, for example [[0, 70, -2], [0, 0, -2]]" % PATH_POINTS
+                elif "from" in r and not is_direction(r["from"]):
                     it["error"] = "\"from\" is a direction, three numbers in CAD axes: [1, 0, 0] is from the +x side"
+                elif "away" in r and ("from" not in r or isinstance(r["away"], bool) or not isinstance(r["away"], (int, float)) or not 0 < r["away"] <= 2000):
+                    it["error"] = "\"away\" goes with \"from\": how far out the part starts, in millimetres, for example 40"
+                elif "held off" in r and held_off(r, us):
+                    it["error"] = held_off(r, us)
+                elif "view" in r and not is_direction(r["view"]):
+                    it["error"] = VIEW_RULE
+                elif "pictures" in r:
+                    it["pictures"], it["error"] = pictures_of(r["pictures"], self.work)
+                if "links" in r and not it["error"]:
+                    it["links"], it["error"] = links_of(r["links"])
+                if "look_at" in r and not it["error"]:
+                    it["look_at"], it["error"] = self.look_at(r)
             elif k == "belt":
                 if r.get("when") not in BELT_WHEN:
                     it["error"] = "\"when\" must be one of: %s" % ", ".join(BELT_WHEN)
@@ -1883,6 +2097,8 @@ class Rules:
                     it["error"] = "\"show\" must be a list of module names"
                 elif "tools" in r and not isinstance(r["tools"], list):
                     it["error"] = "\"tools\" must be a list"
+                elif "arrange" in r and (r["arrange"] != "row" or not r.get("show") or "view" not in r):
+                    it["error"] = "\"arrange\" can only be \"row\" (what \"show\" names stands side by side); it goes with \"show\" and \"view\""
                 elif "mounted" in r and (not isinstance(r["mounted"], bool) or "after" not in r):
                     it["error"] = "\"mounted\" is true or false, and goes with \"after\""
                 elif "after" in r:
@@ -1892,6 +2108,14 @@ class Rules:
                         it["error"] = why and "the planner does not know after which part this comes: " + why
                     elif not it["units"]:
                         it["error"] = none % r.get("after")
+                if "view" in r and not it["error"] and not is_direction(r["view"]):
+                    it["error"] = VIEW_RULE
+                if "pictures" in r and not it["error"]:
+                    it["pictures"], it["error"] = pictures_of(r["pictures"], self.work)
+                if "links" in r and not it["error"]:
+                    it["links"], it["error"] = links_of(r["links"])
+                if "look_at" in r and not it["error"]:
+                    it["look_at"], it["error"] = self.look_at(r)
             elif k == "start":
                 it["units"], why = self.find_part(r.get("part") or r.get("unit"))
                 if why:
@@ -1900,6 +2124,15 @@ class Rules:
                     it["units"] = sorted(it["units"], key=lambda u: (self.units[u]["treeOrder"], u))[:1]
             elif k in ("motors", "covers last"):
                 pass
+            elif k == "cable":
+                it["cable"], it["error"] = cable_of(r, self.units)
+            elif k == "cover":
+                if "links" in r:
+                    it["links"], it["error"] = links_of(r["links"])
+                if "tips" in r and not it["error"] and not (isinstance(r["tips"], list) and r["tips"] and all(isinstance(x, str) and x.strip() for x in r["tips"])):
+                    it["error"] = "\"tips\" is a list of sentences"
+                if not it["error"] and not ("links" in r or "tips" in r):
+                    it["error"] = "a cover rule needs \"links\" or \"tips\": what the first page of the manual shows"
             elif k == "last":
                 ref = r.get("part") or r.get("unit")
                 it["units"] = self.units_of(ref)
@@ -1921,7 +2154,33 @@ class Rules:
                     it["units"], it["after"] = list(dict.fromkeys(us)), found[0]
             else:
                 it["error"] = "unknown rule %r; the planner knows: %s" % (k, ", ".join(RULE_KINDS))
+        self.link_cables()
         self.link_modules()
+
+    def link_cables(self):
+        """The cables against each other, and the steps and actions that lay them."""
+        ways = {}
+        for it in self.items:
+            if it["rule"]["rule"] == "cable" and not it["error"]:
+                if it["cable"]["id"] in ways:
+                    it["error"] = "another cable has the id %r already" % it["cable"]["id"]
+                else:
+                    ways[it["cable"]["id"]] = it
+        for it in ways.values():
+            for f in ("continues", "instead of"):
+                other = it["cable"].get(f)
+                if other is not None and (other not in ways or other == it["cable"]["id"]):
+                    it["error"] = "\"%s\" names %r, which is no other cable of the rules" % (f, other)
+        for it in self.items:
+            r = it["rule"]
+            if r["rule"] not in ("step", "action") or "cables" not in r or it["error"]:
+                continue
+            if not isinstance(r["cables"], list) or not r["cables"] or not all(isinstance(x, str) for x in r["cables"]):
+                it["error"] = "\"cables\" is a list of the ids of cable rules: the ones that are laid in this step"
+            else:
+                bad = next((x for x in r["cables"] if x not in ways or ways[x]["error"]), None)
+                if bad is not None:
+                    it["error"] = "\"cables\" names %r, %s" % (bad, "which is no cable of the rules" if bad not in ways else "and that cable cannot be drawn: " + ways[bad]["error"])
 
     def link_modules(self):
         """The "module" rules against each other: every module has its own name, starts with a unit of the model or
@@ -2272,6 +2531,7 @@ class Planner:
         self.todo = set()
         self.placed = {}                                    # uid -> index of the step record that placed it
         self.records = []
+        self.shut_said = defaultdict(list)      # the warnings of shut_flag: text -> [(the units placed, the units it is about)]
         self.version = 0
         self._free_memo = {}
         self._dirs = {}
@@ -2757,7 +3017,7 @@ class Planner:
             if forced == "traps":
                 shut = self.would_trap(built, self.scope)[:6]
                 if shut:
-                    flags.append("placing this leaves no straight way in for %s, which still has to come" % self.names(shut, 4))
+                    flags.append(self.shut_flag(built, shut))
             if pick["far"]:
                 flags.append(FAR_TEXT + ", ".join("%s at %.0f mm" % kv for kv in sorted(pick["far"].items(), key=lambda kv: kv[1])[:4]))
             dist = self.travel(built, pick["d"], pick["engage"])
@@ -2805,8 +3065,9 @@ class Planner:
             self.chapters.append({"id": cid, "title": str(r["title"]).strip(), "context": [c["id"] for c in self.chapters if not c.get("optional")],
                                   "designer": dch, "bench": False, "optional": str(r["condition"]).strip()})
             saved = (self.mask.copy(), self.eligible, self.scope, self.overdue, self.todo)
-            self.eligible, self.scope, self.overdue = set(units), list(units), set()
+            self.eligible, self.scope, self.overdue, self.opt_now = set(units), list(units), set(), True
             self.run_chapter(cid, [u for u in units if u not in self.hard], can_defer=False)
+            self.opt_now = False
             for u in units:
                 if u in self.placed or self.kind[u] != "fastener":
                     continue
@@ -3302,6 +3563,15 @@ class Planner:
             self._wrapped[uid] = out
         return self._wrapped[uid]
 
+    def told_to_wait(self, sid, inside=()):
+        """An owner's "before" rule puts this screw after something that is still to come. It then stays out of a bench build that
+        does not hold that part, and waits for it over the end of a chapter too (a screw that tightens a belt goes in when both
+        pulleys are there, not when the one part it is turned into is). A module keeps the screws its rule lists, an optional chapter
+        its own. It does not wait for what can only come with it: a screw of the same step, or a nut or washer on one of them."""
+        own = self.sgroup_of[sid]
+        return any(b not in self.placed and b not in inside and (b in self.eligible or not (self.bench_now or self.opt_now))
+                   and own not in (self.sgroup_of.get(b), self.sgroup_of.get(self.with_screw.get(b, (None,))[0])) for b in self.rule_after.get(sid, ()))
+
     def told_after(self, uid):
         """What the owner's "before" rules put on after this part; a part of a module stands for the whole module."""
         out = set()
@@ -3323,6 +3593,13 @@ class Planner:
         need = self.belt_needs(uid)
         have = [b for b in need if self.mask[self.idx[b]]]
         return len(have) == len(need) and len(have) >= 1
+
+    def shut_flag(self, placed, units):
+        """The warning that a part shuts in others that come later. It is said before those are placed, so what it is about is
+        kept: write_flags looks at how they came in and takes back what did not come true."""
+        text = "placing this leaves no straight way in for %s, which still has to come" % self.names(units, 4)
+        self.shut_said[text].append((set(placed), list(units)))      # two parts can have one name, and so one text
+        return text
 
     def would_trap(self, units, scope, captive=None):
         """Units still to come (in `scope`) that have a way in now and would have none once `units` are in.
@@ -3575,7 +3852,7 @@ class Planner:
             if forced == "traps":
                 shut = self.would_trap([uid], self.scope)[:6]
                 if shut:
-                    flags.append("placing this leaves no straight way in for %s, which still has to come" % self.names(shut, 4))
+                    flags.append(self.shut_flag([uid], shut))
                 mid = [m for m in self.between(uid) if m in self.todo]
                 if mid:
                     flags.append("placed before %s, which is clamped between it and a part already there" % self.names(mid, 4))
@@ -3715,23 +3992,34 @@ class Planner:
 
     def held(self, uid):
         """It has to wait for a unit that is not on the table in this chapter. A screw is on the table when every
-        part of its stack is."""
+        part of its stack is, unless it waits itself."""
         top = self.mod_open.get(uid)
         for u in (top["all"] if top is not None else (uid,)):
             for b in self.after.get(u, ()):
                 if b in self.placed or b in self.todo or (top is not None and b in top["set"]):
                     continue
                 if b in self.hard and self.kind[b] == "fastener" and b in self.eligible and all(
-                        m in self.placed or m in self.todo for m in self.sgroups[self.sgroup_of[b]]["members"] if m not in self.hard):
+                        m in self.placed or m in self.todo for m in self.sgroups[self.sgroup_of[b]]["members"] if m not in self.hard) and not self.told_to_wait(b, self.todo):
                     continue
                 return True
         return False
 
     def waits_here(self, uid):
-        """A unit that must go on before this one (a "before" rule, or found by the first pass) is still to come in this chapter."""
+        """A unit that must go on before this one (a "before" rule, or found by the first pass) is still to come in this chapter.
+        A screw is still to come when parts of its stack are, and this one is none of them."""
         top = self.mod_open.get(uid)
-        return any(b in self.todo and b not in self.placed and not (top is not None and b in top["set"])
-                   for u in (top["all"] if top is not None else (uid,)) for b in self.after.get(u, ()))
+        mine = top["all"] if top is not None else (uid,)
+
+        def to_come(b):
+            if b in self.placed or (top is not None and b in top["set"]):
+                return False
+            if b in self.todo:
+                return True
+            if b not in self.hard or self.kind[b] != "fastener":
+                return False
+            stack = [m for m in self.sgroups[self.sgroup_of[b]]["members"] if m not in self.hard and m not in self.placed]
+            return bool(stack) and all(m in self.todo and m not in mine for m in stack)
+        return any(to_come(b) for u in mine for b in self.after.get(u, ()))
 
     # ------------------------------------------------------------------ pre-assembly on the bench
     def cluster_for(self, uid):
@@ -3817,7 +4105,7 @@ class Planner:
                     continue
                 if self.kind[u] == "fastener":
                     members = self.sgroups[self.sgroup_of[u]]["members"]
-                    if members and members <= inside:
+                    if members and members <= inside and not self.told_to_wait(u, inside):
                         inside.add(u)
                         changed = True
                 elif self.goes_along(u, inside):
@@ -4033,8 +4321,13 @@ class Planner:
                     continue
                 if gi in self.hold and not final and self.hold[gi] not in self.placed and self.hold[gi] in self.eligible:
                     continue                # the owner's belt rule: these screws are tightened once the belt is on
-                if not final and any(b in self.eligible and b not in self.placed for u in todo for b in self.rule_after.get(u, ())):
-                    continue                # a "before" rule: these screws go in after that part, also when the CAD draws them too short to reach it
+                if not (final and (self.last or self.bench_now)):
+                    wait = [u for u in todo if self.told_to_wait(u)]
+                    if not final and any(not self.told_to_wait(u, self.todo) for u in wait):
+                        continue            # what they wait for comes in this chapter: the whole group goes in after it, as one step
+                    todo = [u for u in todo if u not in wait]
+                    if not todo:
+                        continue            # a "before" rule: these screws go in after that part, also when the CAD draws them too short to reach it
                 self.place_screws(chap, gi, todo)
                 again = True
 
@@ -4130,7 +4423,11 @@ class Planner:
                     break
                 stuck = [a for a in tier if self.kind[a] != "belt" and self.supported(a) and not self.has_way(a)
                          and not (can_defer and self.held(a)) and a not in self.late_wait]
-                stuck = [a for a in stuck if not self.waits_here(a)] or stuck
+                waiting = [a for a in stuck if self.waits_here(a)]
+                stuck = [a for a in stuck if a not in waiting]
+                if not stuck and not any(self.supported(a) and a not in waiting and not self.waits_here(a) and self.kind[a] != "belt"
+                                         and not (can_defer and self.held(a)) for a in order):
+                    stuck = waiting                     # nothing else can go on: then a part that should have waited is put in after all
                 for a in stuck:
                     why = "%s; forced: no free direction found" % CLASS_NAME[self.klass(a)]
                     res = self.pre_assemble(chap, a, why)
@@ -4154,7 +4451,7 @@ class Planner:
                     waits = self.held(a) or self.cluster_held(a)
                     for x in ([] if self.kind[a] == "belt" else self.would_trap(self.whole([a]) if self.mod_open else [a], self.scope)):
                         members = [x] if x not in self.hard else [m for m in self.sgroups[self.sgroup_of[x]]["members"] if m not in self.placed]
-                        if any(m not in self.todo for m in members):
+                        if any(m not in self.todo for m in members) or (x in self.hard and self.kind[x] == "fastener" and self.told_to_wait(x, self.todo)):
                             waits = True
                     if not waits:
                         internal.append(a)
@@ -4178,7 +4475,7 @@ class Planner:
         left = sorted(self.todo, key=lambda a: (self.U[a]["treeOrder"], a))
         for a in left:
             if self.held(a):
-                why = "waits for %s, which must go on first" % ", ".join(sorted(b for b in self.after[a] if b not in self.placed))
+                why = "waits for %s, which must go on first" % ", ".join(sorted({b for u in self.whole([a]) for b in self.after.get(u, ()) if b not in self.placed and b not in self.whole([a])}))
             elif not self.supported(a):
                 why = "touches nothing placed yet"
             elif self.kind[a] == "belt":
@@ -4278,7 +4575,7 @@ class Planner:
                     continue
                 if self.kind[u] == "fastener":
                     members = self.sgroups[self.sgroup_of[u]]["members"]
-                    if members and members <= inside:
+                    if members and members <= inside and not self.told_to_wait(u, inside):
                         inside.add(u)
                         changed = True
                 elif self.goes_along(u, inside):
@@ -4623,7 +4920,7 @@ class Planner:
         self.chapters, self.bench_decisions = [], []
         self.overdue = set()
         self.last = False
-        self.bench_now = False
+        self.bench_now = self.opt_now = False
         arm_chapters = []
         for ci, dch in enumerate(order):
             self.designer_chapter = dch
@@ -4662,6 +4959,8 @@ class Planner:
                     if self.mod_open and self.keep_modules(bset, add=False) != bset:
                         whole = self.keep_modules(bset, add=False)
                         shut, bset = shut + [u for u in bset if u not in set(whole)], whole
+                if not bset and all(u in self.opt_units for u in g["members"]):
+                    continue                            # all that is left of it belongs to optional chapters: nothing to decide
                 dec = {"group": g["id"], "chapter": dch, "units": len(g["members"]), "bench_units": len(bset),
                        "added_from_outside_the_group": [u for u in bset if u not in set(g["members"])]}
                 if leave:
@@ -4729,12 +5028,13 @@ class Planner:
             # (found here, while the rest is what the view holds; placed below, when that chapter exists)
             pre = [x for x in self.would_trap(bset, self.scope) if x not in self.hard]
             arm_scope, arm_eligible = list(self.scope), set(self.eligible)
-            major = len(bset) >= 0.6 * len(mine)
+            called = str(self.rule_bench[g["id"]]["rule"].get("name") or "").strip() if g["id"] in self.rule_bench else ""
+            major = (called and slug(called) == sid) or len(bset) >= 0.6 * len(mine)
             bench_id = sid if major else slug(g["file"])
             if not major and bench_id in {c["id"] for c in self.chapters} | {slug(self.U[u]["chapter"]) for u in self.ids}:
                 bench_id += "-bench"                    # a chapter is called after this very sub-assembly: two chapters, two ids
-            gname = title if major else chapter_title(g["file"])
-            if is_default_name(dch if major else g["file"]):
+            gname = called or (title if major else chapter_title(g["file"]))
+            if not called and is_default_name(dch if major else g["file"]):
                 # a sub-assembly SolidWorks named by itself ("Assem2") says nothing to the reader: call it after its largest part
                 frame0 = [u for u in bset if self.kind[u] == "part" and u not in self.cover] or [u for u in bset if u not in self.hard]
                 if frame0:
@@ -4924,7 +5224,7 @@ def describe(p, recs, arrived=None):
             text += " It comes with %s fitted." % count_phrase(r["fitted"], "heat-set insert" + ("" if r["fitted"] == 1 else "s"))
         return "Start with %s" % the(lab(units[0])), text, tools, notes
     if k == "action":                           # the owner's words: a step without parts
-        return str(r.get("title") or "Action"), str(r.get("text") or ""), [str(t) for t in r.get("tools") or []], notes
+        return str(r.get("title") or "Action"), str(r.get("text") or ""), [str(t) for t in r.get("tools") or []], notes + list(r.get("notes") or [])
     if k == "start":                            # a module prepared earlier is what this chapter starts with
         name = low_first(r.get("name") or "sub-assembly")
         built = getattr(p, "result", {}).get(r.get("chapter"))
@@ -5024,9 +5324,14 @@ def describe(p, recs, arrived=None):
         over = join_names([the(lab(b)) for b in wraps[:3]])
         if r.get("early"):
             closer = r.get("early_name") or the(lab(r["early"]))
-            notes.append(inferred("warning", "The belt is only laid in here. It goes over its pulleys and is tensioned at a later step."))
+            there = [b for b in wraps if b in r.get("there", ())]
+            over = join_names([the(lab(b)) for b in wraps[:3] if b not in there])
+            notes.append(inferred("warning", "The belt is only laid in here. It is tensioned later." if there else
+                                             "The belt is only laid in here. It goes over its pulleys later, and is tensioned then."))
             return ("Lay %s loosely in place" % the(lab(units[0])),
-                    "It has to be in before %s is mounted: afterwards it is closed in.%s" % (closer, " Later it goes over %s." % over if over else ""), tools, notes)
+                    "%sIt has to be in before %s is mounted: afterwards it is closed in.%s" % (
+                        ("Loop it over %s. " if r.get("round") else "Loop it over %s and leave its other end free. ") % join_names([the(lab(b)) for b in there[:3]]) if there else "",
+                        closer, " Later it %sgoes over %s." % ("also " if there else "", over) if over else ""), tools, notes)
         if r.get("hold_text"):
             return "Fit %s" % the(lab(units[0])), ("Loop it over %s. " % over if over else "") + r["hold_text"], tools, notes
         return "Fit %s" % the(lab(units[0])), ("Loop it over %s." % over if over else ""), tools, notes
@@ -5065,7 +5370,7 @@ def describe(p, recs, arrived=None):
     if is_default_name(p.U[uid]["file"]) and uid not in p.rule_name_unit and uid not in p.rule_name_file:
         notes.append(inferred("info", "This part still has the name %s gave it (%s). Give it a real name in the CAD or in this step." % (p.cad, clean_name(p.U[uid]["file"]))))
     if kind == "bearing" and unit_label(p.U[uid]["file"], kind).startswith("tapered roller bearing"):
-        notes.append(inferred("warning", "A tapered roller bearing carries thrust one way only. Check which way the cone faces against the CAD."))
+        notes.append(inferred("warning", CONE + CONE_SEE))      # bearing_sides() says more, once the way in is known
     return title, text, tools, notes
 
 
@@ -5250,14 +5555,23 @@ def shape_records(p, records, chapters):
         b = r["units"][0]
         if r.get("early"):
             closer = next((x for x in records[i + 1:] if r["early"] in x["units"]), None)
+            # the pulleys that lie in front of the reader already, and not on something that is still carried to its place: it is looped over them now
+            seen = next(({c["id"]} | set(c.get("context", ())) for c in chapters if c["id"] == r["chapter"]), {r["chapter"]})
+            turns = [w for w in p.wrapped(b) if p.kind[w] == "pulley"] or p.wrapped(b)
+            on = {u for x in records[:i] if not x.get("move") and x["chapter"] in seen for u in x["units"]} - {
+                u for x in records[i + 1:] if x.get("move") and b not in x["units"] for u in x["units"]}
+            r["there"] = [w for w in turns if w in on]
+            r["round"] = len(r["there"]) > 1 and len(r["there"]) == len(turns)
             if closer is not None and closer["kind"] == "mount":
                 r["early_name"] = the(low_first(closer.get("name") or "sub-assembly"))
             last = None
             for x in records[i + 1:]:
-                if not x.get("move") and any(w in x["units"] for w in p.wrapped(b)):
+                if not x.get("move") and any(w in x["units"] for w in turns):
                     last = x
             if last is not None:
-                last["belt_on"] = b
+                last["belt_on"], last["belt_there"] = b, bool(r["there"])
+            elif closer is not None and not r["round"]:
+                closer["belt_over"] = b                 # all its pulleys are there: it goes round them when it is closed in
         gis = [gi for gi, belt in p.hold.items() if belt == b]
         nxt = records[i + 1] if i + 1 < len(records) else {}
         soon = "in the next step" if nxt.get("kind") == "screws" and nxt.get("sgroup") in gis else "at a later step"
@@ -5271,9 +5585,11 @@ def shape_records(p, records, chapters):
     for a in getattr(p, "actions", []):
         it, r = a["it"], a["it"]["rule"]
         rec = {"chapter": None, "kind": "action", "units": [], "dir": None, "dist": 0.0, "motion": "appear", "spin": False,
-               "why": "the owner's rule: %s" % (str(r.get("why") or "").strip() or "an action at this point of the build"),
+               "why": action_why(r),
                "flags": [], "attach": [], "src": None, "move": False,
-               "title": str(r["title"]).strip(), "text": str(r.get("text") or "").strip(), "tools": list(r.get("tools") or [])}
+               "title": str(r["title"]).strip(), "text": str(r.get("text") or "").strip(), "tools": list(r.get("tools") or []),
+               "notes": notes_said(r), "pictures": it.get("pictures"), "links": it.get("links"), "view": r.get("view"), "look_at": it.get("look_at"), "said": [it],
+               "cables": r.get("cables"), "arrange": r.get("arrange")}
         if a["chapter"] is None:
             want = set(it["units"])
             at = [i for i, x in enumerate(records) if (r.get("mounted") or not x.get("move")) and want & set(x["units"])]
@@ -5333,7 +5649,10 @@ def build_steps(p, records, chapters):
         count = count_all if r["chapter"] in optional else count_plain
         title, text, tools, notes = describe(p, recs, arrived)
         if r.get("belt_on"):
-            notes.append(inferred("info", "%s, laid in earlier, now goes over its pulleys. Tension it once they are all in." % cap(the(p.label(r["belt_on"])))))
+            notes.append(inferred("info", ("%s, laid in earlier, now goes over this pulley too. After that it can be tensioned." if r.get("belt_there") else
+                                           "%s, laid in earlier, now goes over its pulleys. Tension it once they are all in.") % cap(the(p.label(r["belt_on"])))))
+        if r.get("belt_over"):
+            notes.append(inferred("info", "%s, laid in earlier, goes over its pulleys here, while the parts come together: afterwards it is closed in. Tension it once they are fastened to each other." % cap(the(p.label(r["belt_over"])))))
         parts = []
         for x in recs:
             if not x["units"]:
@@ -5375,6 +5694,17 @@ def build_steps(p, records, chapters):
                       "_host": host if host is not None and count[p.label(host)] == 1 else None, "_anchor": anchor})
         if r.get("show"):
             steps[-1]["show"] = list(r["show"])         # for this step only, the finished work of these chapters too
+        for more in ("pictures", "links"):
+            if r.get(more):
+                steps[-1][more] = [dict(x) for x in r[more]]
+        if r.get("cables"):
+            steps[-1]["cables"] = list(r["cables"])
+        if r.get("arrange") and r.get("show"):
+            steps[-1]["_arrange"] = r["arrange"]
+        if r.get("said"):
+            steps[-1]["_said"] = list(r["said"])
+        if r.get("view"):
+            steps[-1]["_view_said"], steps[-1]["_look_at"] = [float(v) for v in r["view"]], r.get("look_at")
         for u in own:
             arrived[u] = n
         listed[r["chapter"]].update(own)
@@ -5480,16 +5810,29 @@ def owner_texts(p, steps):
             # a CAD file with several instances: every step that places one of them (and nothing of another kind, apart from hardware)
             hit = [s for s in steps if not s["_move"] and want & set(step_units(s)) and all(u in want or u in p.hard for u in step_units(s))]
         for s in hit:
+            s.setdefault("_said", []).append(it)
             if "title" in r:
                 s["title"] = str(r["title"])
             if "text" in r:
                 s["text"] = str(r["text"])
             if "tools" in r and isinstance(r["tools"], list):
                 s["tools"] = [str(t) for t in r["tools"]]
-            if r.get("note"):
-                s["notes"].append({"kind": "info", "text": str(r["note"]), "source": "owner", "confirmed": True})
+            s["notes"] += notes_said(r)
+            for more in ("pictures", "links"):
+                if it.get(more):
+                    s[more] = (s.get(more) or []) + [dict(x) for x in it[more] if x not in (s.get(more) or [])]
+            if "cables" in r:
+                s["cables"] = list(dict.fromkeys((s.get("cables") or []) + r["cables"]))
             if "from" in r:
                 s["_way_said"] = [float(v) for v in r["from"]]
+                s["_away_said"] = float(r["away"]) if "away" in r else None
+                s["_held_off"] = r.get("held off")
+                s.pop("_path_said", None)
+            if "path" in r:
+                s["_path_said"] = [[round(float(x), 2) + 0.0 for x in q] for q in r["path"]]
+                s.pop("_way_said", None)
+            if "view" in r:
+                s["_view_said"], s["_look_at"] = [float(v) for v in r["view"]], it.get("look_at")
         Rules.mark(it, bool(hit), "" if hit else "no step of the plan places exactly these units")
     for it in p.rules.of("name"):
         Rules.mark(it, True)
@@ -5497,22 +5840,60 @@ def owner_texts(p, steps):
         Rules.mark(it, True)
 
 
-def not_said(rules, steps, report):
-    """Rules for the words of a step that are new since the last plan and do not show, because the owner's own step stays as it is
-    (approved, changed by hand, or that field edited): [(rule, index of the step, fields)]."""
-    earlier = [x.get("rule") for x in (report or {}).get("rules", []) if isinstance(x, dict)] if isinstance(report, dict) else []
+def action_why(rule):
+    """The reason an action step carries: no edit changes it, so the step is known by it."""
+    return "%s: %s" % ("the owner's rule" if said_by(rule)["confirmed"] else "the rule of %s" % said_by(rule)["source"],
+                       str(rule.get("why") or "").strip() or "an action at this point of the build")
+
+
+def planned_words(steps):
+    """What the rules made of the planned steps, before the owner's own steps take their places: for not_said."""
     out = []
-    for it in rules.of("step"):
-        want = set(it["units"])
-        if it["rule"] in earlier:
-            continue
-        k = next((k for k, s in enumerate(steps) if want & set(step_units(s))), None)        # where they are put on, not where they are mounted later
-        if k is None or not want <= set(step_units(steps[k])):
-            continue
-        s = steps[k]
-        words = [f for f in ("title", "text") if f in it["rule"] and s.get(f) != str(it["rule"][f]) and (kept(s) or f in (s.get("edited") or []))]
-        if words:
-            out.append((it, k, words))
+    for key, s in enumerate(steps):
+        s["_key"] = key
+        if s.get("_said"):
+            out.append({"key": key, "units": set(step_units(s)), "move": bool(s.get("_move")), "title": s["title"], "rules": list(s["_said"])})
+    return out
+
+
+def not_said(planned, steps, report):
+    """Rules for the words of a step that are new since the last plan and do not show, because the owner's own step stays as it is
+    (approved, changed by hand, or that field edited): [(rule, index of the step, fields)]. planned: see planned_words."""
+    earlier = [x.get("rule") for x in (report or {}).get("rules", []) if isinstance(x, dict) and x.get("state") == "applied"] if isinstance(report, dict) else []
+    first = {}
+    for k, s in enumerate(steps):
+        for u in step_units(s):
+            first.setdefault(u, k)
+    out = []
+    for x in planned:
+        does = [k for k, s in enumerate(steps) if s.get("_key") == x["key"] or x["key"] in (s.get("_does") or [])]
+        if x["move"]:
+            does = does or [k for k, s in enumerate(steps) if kept(s) and set(step_units(s)) == x["units"]]
+        else:
+            does = sorted(set(does) | {first[u] for u in x["units"] if u in first})
+        if not does:
+            continue                                    # an action the owner took out: that is said elsewhere
+        last = {f: next((it for it in reversed(x["rules"]) if it["rule"].get(f)), None) for f in ("title", "text", "view")}
+
+        def shows(s, f, it):
+            r = it["rule"]
+            if f == "title":
+                return s.get("title") in (x["title"], str(r[f]).strip()) or str(s.get("title")).startswith(str(r[f]).strip() + " (")
+            if f == "text":
+                return str(s.get(f) or "").strip() == str(r[f]).strip()
+            if f in ("warning", "note"):
+                return any(n.get("text") == str(r[f]) and (n.get("kind") == "warning") == (f == "warning") for n in s.get("notes") or [])
+            if f in ("pictures", "links"):
+                return all(y in (s.get(f) or []) for y in it[f])
+            if not (kept(s) or "camera" in (s.get("edited") or [])):
+                return True                             # the view of such a step is chosen after this
+            return [round(float(v), 3) for v in unit3([float(v) for v in r[f]])] == [round(float(v), 3) for v in (s.get("camera") or {}).get("dir") or []]
+        for it in x["rules"]:
+            if it["rule"] in earlier or it.get("state") == "not applied":
+                continue
+            words = [f for f in ("title", "text", "warning", "note", "pictures", "links", "view") if it["rule"].get(f) and last.get(f, it) is it and not any(shows(steps[k], f, it) for k in does)]
+            if words:
+                out.append((it, does[0], words))
     return out
 
 
@@ -5527,7 +5908,7 @@ def number_steps(steps, old=None):
     for s in steps:
         if kept(s):
             continue
-        keep = s.get("_saved_id") or old_id.get((s["chapter"], frozenset(step_units(s))))
+        keep = s.get("_saved_id") or (old_id.get((s["chapter"], frozenset(step_units(s)))) if step_units(s) else None)      # one without parts: only its own
         if keep and keep not in taken and re.match(r"^%s-\d+$" % re.escape(s["chapter"]), keep):
             s["id"] = keep
             taken.add(keep)
@@ -5551,6 +5932,55 @@ def number_steps(steps, old=None):
 
 def step_units(s):
     return [u for part in s["parts"] for u in part["units"]]
+
+
+ROW_GAP = 0.3            # between things that stand side by side: this share of their mean width
+
+
+def stand_in_a_row(p, steps):
+    """"arrange": "row": what "show" names stands side by side in the picture, in the order given, on one level and all turned the
+    same way -> "places" of the step: per chapter the move of its parts, and the box they are in then. They are turned by the
+    part they all have once (the driver board of a motor), and stand as the one of them that stands most upright in the model."""
+    g, up = p.g, p.up
+    listed = defaultdict(list)
+    for s in steps:
+        for u in step_units(s):
+            if u in g.units and u not in listed[s["chapter"]]:
+                listed[s["chapter"]].append(u)
+    for s in steps:
+        if s.pop("_arrange", None) != "row":
+            continue
+        groups = [(c, listed[c]) for c in s.get("show") or [] if listed[c]]
+        if len(groups) < 2 or not s.get("_view_said"):
+            continue
+        back = unit3(s["_view_said"])
+        right = np.cross(up, back)
+        if np.linalg.norm(right) < 0.05:
+            right = _any_perp(up)
+        right = unit3(right - up * float(right @ up))
+        deep = np.cross(right, up)
+        once = [{f: us[0] for f, us in by.items() if len(us) == 1} for by in (
+            {f: [u for u in us if p.U[u]["file"] == f and u not in p.hard] for f in {p.U[u]["file"] for u in us if u not in p.hard}} for _, us in groups)]
+        same = sorted(set.intersection(*(set(x) for x in once)), key=lambda f: (-g.diag([once[0][f]]), f))
+        turn = [np.eye(3)] * len(groups)
+        if same:
+            rot = [g.mat[x[same[0]]][:3, :3] for x in once]
+            level = [max(abs(float(m[:, k] @ up)) for k in range(3)) for m in rot]
+            lead = rot[max(range(len(rot)), key=lambda i: (round(level[i], 3), i))]
+            turn = [lead @ m.T for m in rot]
+        clouds = [np.vstack([g.points(u) for u in us]) @ q.T for (_, us), q in zip(groups, turn)]
+        span = [(float((c @ right).min()), float((c @ right).max())) for c in clouds]
+        gap = ROW_GAP * sum(b - a for a, b in span) / len(span)
+        at, places = 0.0, {}
+        for (c, _), q, cloud, (a, b) in zip(groups, turn, clouds, span):
+            d = cloud @ deep
+            move = right * (at - a) - up * float((cloud @ up).min()) - deep * float((d.min() + d.max()) / 2)
+            at += b - a + gap
+            m = np.eye(4)
+            m[:3, :3], m[:3, 3] = q, move
+            there = cloud + move
+            places[c] = {"matrix": [round(float(x), 6) + 0.0 for x in m.ravel()], "box": [[round(float(x), 2) + 0.0 for x in there.min(axis=0)], [round(float(x), 2) + 0.0 for x in there.max(axis=0)]]}
+        s["places"] = places
 
 
 def visible_sets(steps, chapters):
@@ -5621,6 +6051,9 @@ def choose_cameras(p, steps, vis):
         if kept(s) or "camera" in s.get("edited", []):       # the owner's view stays
             prev, prev_chap = unit3((s.get("camera") or {}).get("dir") or [1.0, 0.0, 0.0]), s["chapter"]
             continue
+        if s.get("_view_said"):                              # a rule says from where; what follows is not drawn to it
+            s["camera"] = {"dir": [round(float(v), 3) for v in unit3(s["_view_said"])], "fit": s.get("_look_at") or None}
+            continue
         units = [u for u in step_units(s) if u in g.units]
         if not units:
             if s.get("_kind") == "action":              # nothing moves: three-quarter from above, the readers frame what is shown
@@ -5634,10 +6067,11 @@ def choose_cameras(p, steps, vis):
             mean = unit3(np.sum([unit3(f) for f in froms], axis=0))
             if all(float(unit3(f) @ mean) > 0.9 for f in froms):
                 d = mean
-        offs = {}
+        offs, mids = {}, {}
         for e in s["parts"]:
             for u in e["units"]:
                 offs[u] = np.array(e["from"], dtype=np.float64) if e.get("motion") == "slide" else np.zeros(3)
+                mids[u] = half_way(way_points(e)) if e.get("via") else 0.5 * offs[u]
         occ = sorted(vis[i])
         pts, pts_start, pts_mid = [], [], []
         per = max(2, 16 // len(units))
@@ -5646,7 +6080,7 @@ def choose_cameras(p, steps, vis):
             sel = pu[np.linspace(0, len(pu) - 1, per).astype(int)]
             pts.append(sel)
             pts_start.append(sel + offs.get(u, 0.0))
-            pts_mid.append(sel + 0.5 * offs.get(u, 0.0))
+            pts_mid.append(sel + mids.get(u, 0.0))
         pts, pts_start, pts_mid = np.vstack(pts), np.vstack(pts_start), np.vstack(pts_mid)
         steady = prev is not None and prev_chap == s["chapter"]
         from_below = d is not None and float(d @ up) < -0.5          # the parts come up from underneath
@@ -5779,6 +6213,54 @@ def far_hits(p, units, d, t0, t1, mask, who=None):
     return out
 
 
+def way_points(part):
+    """The offsets a sliding entry goes through on its way in, start first, without its place itself."""
+    return [np.array(q, dtype=np.float64) for q in [part["from"]] + list(part.get("via") or [])]
+
+
+def half_way(points):
+    """The offset in the middle of a way in, measured along its stretches (its place, the origin, is its end)."""
+    ends = points + [np.zeros(3)]
+    legs = [float(np.linalg.norm(a - b)) for a, b in zip(ends, ends[1:])]
+    left = 0.5 * sum(legs)
+    for a, b, leg in zip(ends, ends[1:], legs):
+        if left <= leg:
+            return a + (b - a) * (left / max(leg, 1e-9))
+        left -= leg
+    return ends[-1]
+
+
+def way_hits(p, units, part, mask, stop_at=None):
+    """path_hits for an entry whose way in may have corners ("via"): the last stretch is measured like a straight way
+    in, the ones before it from corner to corner. The deepest cut into each unit counts; first_contact_mm is measured
+    along the way, from the part's place."""
+    points = way_points(part)
+    out = {h["blocker"]: h for h in path_hits(p, units, points[-1], mask, stop_at)}
+    gone = float(np.linalg.norm(points[-1]))
+    for start, corner in reversed(list(zip(points, points[1:]))):
+        leg = start - corner
+        dist = float(np.linalg.norm(leg))
+        d = leg / dist
+        lo = np.min([p.g.box[u][0] for u in units], axis=0) + corner
+        hi = np.max([p.g.box[u][1] for u in units], axis=0) + corner
+        near = mask & np.all((p.lo <= np.maximum(hi, hi + leg) + 0.01) & (p.hi >= np.minimum(lo, lo + leg) - 0.01), axis=1)
+        for b in (p.ids[k] for k in np.nonzero(near)[0]):
+            if b in units or p.kind[b] == "belt":
+                continue
+            cuts = [(p.g.depth(u, d, dist, b, corner), u) for u in units]
+            cuts = [(deep, at, u) for (deep, at), u in cuts if deep > 0.0]
+            if not cuts:
+                continue
+            deep, at, u = max(cuts, key=lambda c: c[0])
+            if b not in out or deep > out[b]["depth_mm"]:
+                out[b] = {"blocker": b, "moving": u, "moving_units": len(cuts), "first_contact_mm": round(gone + at, 1),
+                          "depth_mm": round(deep, 2), "deepest_at_mm": round(gone + at, 1), "further_out_only": False}
+            if stop_at is not None and deep >= max(stop_at, GRAZE):
+                return sorted(out.values(), key=lambda h: h["first_contact_mm"])
+        gone += dist
+    return sorted(out.values(), key=lambda h: h["first_contact_mm"])
+
+
 def path_hits(p, units, frm, mask, stop_at=None):
     """What the units of one sliding entry cut into on their straight way in from the offset `frm` (as written in
     the steps file) to their place, against the units in `mask`. -> list of dicts, nearest first, each with the
@@ -5824,9 +6306,18 @@ LESS_BLOCKED = 0.5      # mm: another direction is shown instead of the planned 
 
 def said_ways(p, steps, chapters):
     """Step rules with "from": the parts of the step (not its screws) come from the side the owner says, far enough
-    out to stand clear of what is there. Steps that are kept as they are (approved, changed by hand) are not touched."""
+    out to stand clear of what is there, or as far as "away" says (a nut that starts inside a housing); with "path" they
+    go through the points it names. Steps that are kept as they are (approved, changed by hand) are not touched."""
     vis, _ = visible_sets(steps, chapters)
     for i, s in enumerate(steps):
+        if s.get("_path_said") and not kept(s):
+            for part in s["parts"]:
+                units = [u for u in part["units"] if u in p.g.units]
+                if units and part.get("motion") == "slide" and not all(p.kind[u] in ("fastener", "insert") for u in units):
+                    part["from"], part["via"] = list(s["_path_said"][0]), [list(q) for q in s["_path_said"][1:]]
+                    if not part["via"]:
+                        del part["via"]
+            continue
         d = s.get("_way_said")
         if d is None or kept(s):
             continue
@@ -5839,9 +6330,60 @@ def said_ways(p, steps, chapters):
             units = [u for u in part["units"] if u in p.g.units]
             if not units or part.get("motion") != "slide" or all(p.kind[u] in ("fastener", "insert") for u in units):
                 continue
-            _, engage = p.score_dir(units, d, "the owner's rule", mask)
-            dist, _ = p.clear_start(units, d, p.travel(units, d, engage, *((60.0, 250.0) if len(units) > 1 else (40.0, 200.0))), mask)
+            dist = s.get("_away_said")
+            if dist is None:
+                _, engage = p.score_dir(units, d, "the owner's rule", mask)
+                dist, _ = p.clear_start(units, d, p.travel(units, d, engage, *((60.0, 250.0) if len(units) > 1 else (40.0, 200.0))), mask)
             part["from"] = [round(float(v), 2) + 0.0 for v in d * dist]
+        off = s.get("_held_off")
+        if off:                                             # the units that are held beside their place until the others are home
+            by, parts = np.array(off["by"], dtype=np.float64), []
+            for part in s["parts"]:
+                held = [u for u in part["units"] if u in set(off["units"])]
+                if not held or part.get("motion") != "slide":
+                    parts.append(part)
+                    continue
+                rest = [u for u in part["units"] if u not in set(held)]
+                if rest:
+                    parts.append(dict(part, units=rest))
+                parts.append(dict(part, units=held, **{"from": [round(float(v), 2) + 0.0 for v in np.array(part["from"]) + by], "via": [[round(float(v), 2) + 0.0 for v in by]]}))
+                if rest:
+                    parts[-1]["with"] = True
+            s["parts"] = parts
+
+
+CONE = "A tapered roller bearing carries thrust one way only."
+CONE_SEE = " Before you press it in, turn the 3D view and see on which side its inner ring stands out."
+
+
+def proud_side(p, uid):
+    """The side of a bearing on which its inner ring stands out beyond the outer one -> (direction, mm), or None."""
+    pts = p.g.points(uid)
+    mid = pts.mean(0)
+    axis = unit3(np.linalg.eigh(np.cov((pts - mid).T))[1][:, 0])                # a ring is thinnest along its axis
+    along = (pts - mid) @ axis
+    r = np.linalg.norm((pts - mid) - np.outer(along, axis), axis=1)
+    outer, inner = along[r > r.max() - 0.05 * r.max()], along[r < r.min() + 0.05 * r.max()]
+    up, down = float(inner.max() - outer.max()), float(outer.min() - inner.min())
+    if max(up, down) < 0.5 or abs(up - down) < 0.5:
+        return None
+    return (axis, up) if up > down else (-axis, down)
+
+
+def bearing_sides(p, steps):
+    """Tapered roller bearings: which side goes in first, in the words of someone who has the bearing in the hand."""
+    for s in steps:
+        units = [u for u in step_units(s) if u in p.g.units]
+        note = next((n for n in s.get("notes") or [] if n.get("text") == CONE + CONE_SEE), None)
+        if note is None or kept(s) or len(units) != 1:
+            continue
+        found, way = proud_side(p, units[0]), np.array(s["parts"][0]["from"], dtype=np.float64)
+        if found is None or float(np.linalg.norm(way)) < 1e-6:
+            continue
+        c = float(found[0] @ way) / float(np.linalg.norm(way))
+        if abs(c) > 0.7:
+            note["text"] = CONE + " On one side its inner ring stands out by about %s mm, and you see the rollers: %s." % (
+                fnum(round(found[1], 1)), "that side looks towards you, the flat side goes in first" if c > 0 else "that side goes in first")
 
 
 def least_blocked(p, steps, chapters, as_it_stands=False):
@@ -5860,11 +6402,13 @@ def least_blocked(p, steps, chapters, as_it_stands=False):
         if s.get("status") == "approved":
             continue
         rec = (s.get("_recs") or [{}])[0]
-        hold = as_it_stands or by_hand(s) or s.get("_way_said") is not None
+        hold = as_it_stands or by_hand(s) or s.get("_way_said") is not None or s.get("_path_said") is not None
         for part in s["parts"]:
             units = [u for u in part["units"] if u in g.units]
             frm0 = np.array(part["from"], dtype=np.float64)
             if not units or part.get("motion") != "slide" or float(np.linalg.norm(frm0)) < 1e-6:
+                continue
+            if part.get("via"):                             # a way in with corners was said by somebody: only what it cuts is measured
                 continue
             if all(p.kind[u] in HARDWARE for u in units):
                 continue
@@ -6017,7 +6561,7 @@ def verify(p, steps, chapters):
             screws = all(p.kind[u] in HARDWARE for u in units)
             if all(u in p.with_screw and p.with_screw[u][1] == "head" for u in units):
                 continue                                    # washers under a head travel with the screws, which are judged
-            for h in path_hits(p, units, frm, mask):
+            for h in way_hits(p, units, part, mask) if part.get("via") else path_hits(p, units, frm, mask):
                 entry = dict({"step": s["id"]}, **h)
                 if h["depth_mm"] < GRAZE:
                     res["path"]["grazes_dropped"].append(entry)
@@ -6123,6 +6667,16 @@ def find_not_held(p, steps):
     return out
 
 
+def no_way(p, s, u):
+    """Did the unit u come in without a free way in the step s? Yes also when that is not measured (a belt, a part that just
+    appears), no when the owner says that this way in is right."""
+    e = next(e for e in s["parts"] if u in e["units"])
+    if p.kind[u] == "belt" or e.get("motion") != "slide" or not any(e["from"]):
+        return True
+    hits = [h for h in s.get("_path") or [] if u in h["units"]]
+    return bool(hits) and accepted(p, s, "CANNOT REACH:" if all(h["screws"] for h in hits) else "BLOCKED:") is None
+
+
 def write_flags(p, steps, chapters, checks):
     """The serious flags (BLOCKED, CANNOT REACH, CLOSED IN, NOT HELD: one per step and keyword, in words the
     owner reads without the CAD names) and what the owner's rules say about them. Approved steps are not
@@ -6149,15 +6703,18 @@ def write_flags(p, steps, chapters, checks):
             # The note is the owner's (confirmed), so a re-plan carries it over from the saved file like any confirmed
             # note; it is written once all the same: the copy that came over is brought up to date, not doubled.
             said = "%s. What the planner measured: " % cap(str(it["rule"].get("why") or "the owner says this step is right as shown"))
-            old = [n for n in s["notes"] if isinstance(n, dict) and n.get("source") == "owner" and id(n) not in fresh
+            whose = said_by(it["rule"])
+            old = [n for n in s["notes"] if isinstance(n, dict) and n.get("source") in ("owner", whose["source"]) and id(n) not in fresh
                    and (str(n.get("text") or "").startswith(said) or str(n.get("text") or "").endswith(". What the planner measured: " + text))]
             if it["rule"].get("show") is False:
                 s["notes"] = [n for n in s["notes"] if not any(n is o for o in old)]
                 return
             note = next((n for n in old if n.get("text") == said + text), old[0] if old else None)
             if note is None:
-                note = {"kind": "info", "source": "owner", "confirmed": True}
+                note = dict({"kind": "info"}, **whose)
                 s["notes"].append(note)
+            if note["source"] != whose["source"]:           # the rule is somebody else's word now
+                note.update(whose)
             note["text"] = said + text
             fresh.add(id(note))
             return
@@ -6167,6 +6724,15 @@ def write_flags(p, steps, chapters, checks):
     for i, s in enumerate(steps):
         if s.get("status") != "approved":
             s["flags"] = [f for f in s["flags"] if not OLD_PATH_FLAG.search(f)]
+            for f in [f for f in s["flags"] if f in p.shut_said]:      # said before the later parts had their steps: did it come true?
+                own = set(step_units(s))
+                said = list(dict.fromkeys(u for placed, units in p.shut_said[f] if placed & own for u in units))
+                came = {u: x for k, x in reversed(list(enumerate(steps))) if k > i and own & vis[k] for u in step_units(x)}      # the step that brings it here, not one on a bench before
+                there = {u for x in steps[:i] for u in step_units(x)}      # moved in front of this step by hand: it does not come any more
+                shut = [u for u in said if (no_way(p, came[u], u) if u in came else u not in there)]
+                if len(shut) < len(said):
+                    k = s["flags"].index(f)
+                    s["flags"][k:k + 1] = [p.shut_flag(own, shut)] if shut else []
         # ---- no way in
         hits = s.get("_path") or []
         if hits:
@@ -6194,7 +6760,10 @@ def write_flags(p, steps, chapters, checks):
             else:
                 name = step_name(p, s)
                 least = s.get("_least_any")              # set when every candidate direction was measured in the final order
-                if least and least.get("free"):          # only for a step that keeps its way in although another one is free
+                if any(e.get("via") for e in s["parts"]):
+                    data["corners"] = True
+                    text = "the way in shown for %s, round its corners, passes through %s (up to %s mm deep)." % (name, who, fnum(round(deep, 1)))
+                elif least and least.get("free"):          # only for a step that keeps its way in although another one is free
                     data["directions_measured"], data["directions_free"] = least["measured"], least["free"]
                     text = ("the way in shown for %s passes through %s (up to %s mm deep)." % (name, who, fnum(round(deep, 1))) if near else
                             "%s is free at its place, but further out the way in shown passes through %s (up to %s mm deep, %s mm from its place)." % (
@@ -6222,7 +6791,7 @@ def write_flags(p, steps, chapters, checks):
                     text = "%s is free at its place, but further out the straight way in shown passes through %s (up to %s mm deep, %s mm from its place)." % (
                         cap(name), who, fnum(round(deep, 1)), fnum(round(min(h["first_contact_mm"] for h in hits))))
                 text += (" An overlap this small can be a press fit, a thread or a snap fit." if deep <= PRESS_FIT else
-                         " Let the parts come in another way." if least and least.get("free") else
+                         " Let the parts come in another way." if least and least.get("free") or data.get("corners") else
                          " That is too much for a press fit or a thread: it is tilted or turned in, something else goes on first, or it comes from another side.")
                 put(i, "BLOCKED:", text, subject_of(p, s), "blocked", data)
         # ---- belts
@@ -6426,8 +6995,10 @@ def saved_edits(old, baseline, model_units, lost):
                            (s.get(f) != b.get(f) if f != "notes" else drafts(s) != drafts(b))]
             def said(x):                        # notes that carry somebody's word
                 return [n for n in x.get("notes", []) if isinstance(n, dict) and (n.get("confirmed") or n.get("source") not in (None, "inferred"))]
-            by_rule = [(n.get("kind"), n.get("text")) for n in said(b or {})]       # written by the plan itself, from a rule: they follow the rule
-            confirmed = [n for n in said(s) if (n.get("kind"), n.get("text")) not in by_rule]
+            def word(n):
+                return n.get("kind"), n.get("text"), bool(n.get("confirmed"))
+            by_rule = [word(n) for n in said(b or {})]      # written by the plan itself, from a rule: they follow the rule
+            confirmed = [n for n in said(s) if word(n) not in by_rule]              # also a note of a document that the owner confirmed
             if fields or confirmed:
                 edits.append({"step": s, "old_index": i, "fields": fields, "confirmed": [] if "notes" in fields else confirmed})
             continue
@@ -6545,6 +7116,7 @@ def take_over(p, steps, approved, chapters, info=None, same=None, taken_out=None
 
     def adopt(a, s):
         slot(a)
+        a["step"].setdefault("_does", []).append(s.get("_key"))
         for k in PRIVATE:
             a["step"].setdefault(k, s[k])
 
@@ -6596,6 +7168,7 @@ def take_over(p, steps, approved, chapters, info=None, same=None, taken_out=None
             gone = (taken_out or {}).get(id(s))
             if a is not None and step_units(a["step"]):         # parts were put into this very step by hand: no second one without parts
                 slot(a)
+                a["step"].setdefault("_does", []).append(s.get("_key"))
             elif a is not None:
                 adopt(a, s)
             elif gone is not None:
@@ -6624,11 +7197,23 @@ def take_over(p, steps, approved, chapters, info=None, same=None, taken_out=None
             continue
         if len(keep) < len(units):                      # part of the step is the owner's now: the rest is said anew
             recs = [dict(r, units=[u for u in r["units"] if u in keep]) for r in s["_recs"]]
+            alone = []                                  # nuts and washers whose screws are in a step of the owner now
+            for r in recs:
+                if r.get("with"):
+                    alone += [u for e in r["with"] for u in e["units"] if u in keep and p.with_screw[u][0] not in keep]
+                    r["with"] = [e for e in (dict(e, units=[u for u in e["units"] if u in keep and u not in alone]) for e in r["with"]) if e["units"]]
             recs = [r for r in recs if r["units"]]
             s = dict(s, _recs=recs, parts=[dict(part, units=[u for u in part["units"] if u in keep]) for part in s["parts"]])
             s["parts"] = [part for part in s["parts"] if part["units"]]
             if not s["_move"]:
-                s["title"], s["text"], s["tools"], s["notes"] = describe(p, recs, p.arrived)
+                count = Counter(p.label(u) for u in alone)
+                also = join_names([several(n, c) if c > 1 else the(n) for n, c in count.items()])
+                if recs:
+                    s["title"], s["text"], s["tools"], s["notes"] = describe(p, recs, p.arrived)
+                    if alone:
+                        s["text"] += " Also %s: %s in another step." % (also, "their screws are" if len(alone) > 1 else "its screw is")
+                else:
+                    s.update(title="Fit %s" % also, text="%s in another step." % ("Their screws are" if len(alone) > 1 else "Its screw is"), tools=[], notes=[], _kind=None)
         out.append(s)
     return out
 
@@ -7400,6 +7985,9 @@ def build_questions(p, steps, chapters, found, prev):
             if f["depth"] <= PRESS_FIT:
                 q = "\"%s\": on a straight way in, %s overlaps %s by about %s mm. That can be a press fit, a thread or a snap fit. How does it go on?" % (
                     s["title"], step_name(p, s), who, d)
+            elif f.get("corners"):                  # a way in with corners, said by a rule: it still cuts
+                q = "\"%s\": the way in with corners that is shown is not free: %s would have to pass %s mm through %s. How does it really go on?" % (
+                    s["title"], step_name(p, s), d, who)
             elif f.get("directions_free"):          # the owner's own way in, or an approved one: another way is free
                 q = "\"%s\": the way in shown is not free: %s would have to pass %s mm through %s. %d of the %d directions measured %s free. How does it really go on?" % (
                     s["title"], step_name(p, s), d, who, f["directions_free"], f["directions_measured"], "is" if f["directions_free"] == 1 else "are")
@@ -7583,12 +8171,16 @@ def build_questions(p, steps, chapters, found, prev):
                 sum(1 for u in p.ids if p.kind[u] == "insert"), len({h for h in p.insert_host.values() if h})))
     # ---- components the CAD hides
     groups = defaultdict(list)
+    # a hidden component whose file a correction of the model put in again is in the manual: nothing to ask
+    back = {str(u.get("file", "")).lower() for u in p.parts["units"] if u.get("addedFrom") or u.get("copyOf")}
     for o in p.parts.get("omitted", []):
         if o.get("by"):
             # taken out by a correction of the model (model_fixes.json, written by patch_model.py): the owner removed
             # it on purpose, so "the CAD hides it, does it belong in the manual?" is not a question to ask
             continue
         owner, _, leaf = o["id"].rpartition("/")
+        if re.sub(r"-\d+$", "", leaf).lower() in back:
+            continue
         groups[(owner or "top", o.get("why", "hidden"))].append(leaf)
     for (owner, why), leaves in sorted(groups.items()):
         g = next((g for g in p.parts["groups"] if g["id"] == owner), None)
@@ -7759,8 +8351,8 @@ def load_cache(geo, cache):
         a, b = k.split("|")
         geo.level_cache[(a, b)] = v
     for k, v in cache.get("depth", {}).items():
-        a, dx, dy, dz, r, b = k.split("|")
-        geo.depth_cache[(a, float(dx), float(dy), float(dz), float(r), b)] = v
+        a, *nums, b = k.split("|")                         # four numbers for a straight way in, seven for a stretch with a corner
+        geo.depth_cache[(a, *(float(x) for x in nums), b)] = v
 
 
 def main():
@@ -7810,7 +8402,7 @@ def read_cache(path, digest):
 def write_cache(geo, cache, path):
     cache["block"] = {"%s|%r|%r|%r|%r|%s" % k: v for k, v in geo.block_cache.items()}
     cache["level"] = {"%s|%s" % k: v for k, v in geo.level_cache.items()}
-    cache["depth"] = {"%s|%r|%r|%r|%r|%s" % k: v for k, v in geo.depth_cache.items()}
+    cache["depth"] = {"|".join([k[0], *("%r" % x for x in k[1:-1]), k[-1]]): v for k, v in geo.depth_cache.items()}
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cache, f)
@@ -7904,15 +8496,18 @@ def run(args):
     steps = build_steps(p, records, chap_full)
     distinct_titles(p, steps)
     owner_texts(p, steps)
+    said = planned_words(steps)
     steps = put_back(p, steps, chapters, chap_full, old, approved, edits, lost, replan)
     number_steps(steps, old)
-    unheard = not_said(rules, steps, read_json(report_path)[0])
+    unheard = not_said(said, steps, read_json(report_path)[0])
     said_ways(p, steps, chapters)
     directions = least_blocked(p, steps, chapters)
+    bearing_sides(p, steps)
     if directions:
         say("ways in measured again in the final order: %d blocked entries, %d now along another direction (%d of them free)" % (
             len(directions), sum(1 for e in directions if e["changed"]), sum(1 for e in directions if e["changed"] and e["shown_depth_mm"] == 0)))
     vis, _ = visible_sets(steps, chapters)
+    stand_in_a_row(p, steps)
     cam = choose_cameras(p, steps, vis)
     say("cameras chosen")
     checks = verify(p, steps, chapters)
@@ -7929,6 +8524,21 @@ def run(args):
         len(checks["stacks"]["empty"]), len(checks["missing"]), ", ".join("%d %s" % (n, k.rstrip(":")) for k, n in sorted(serious.items())) or "none"))
 
     # ---- rules: what became of each
+    ways = {it["cable"]["id"]: it["cable"] for it in rules.of("cable")}
+    for s in steps:                             # an approved step may name a cable that is gone
+        if s.get("cables") is not None:
+            s["cables"] = [x for x in s["cables"] if x in ways]
+            if not s["cables"]:
+                del s["cables"]
+    laid = {x for s in steps for x in s.get("cables") or ()}
+    for it in rules.of("cable"):
+        Rules.mark(it, it["cable"]["id"] in laid, "" if it["cable"]["id"] in laid else "no step lays this cable: name its id in \"cables\" of a step or an action rule")
+    cover = {}
+    for it in rules.of("cover"):
+        cover.setdefault("links", []).extend(x for x in it.get("links") or [] if x not in cover.get("links", []))
+        cover.setdefault("tips", []).extend(x.strip() for x in it["rule"].get("tips") or [])
+        Rules.mark(it, True)
+    cover = {k: v for k, v in cover.items() if v}
     for it in rules.items:
         if it["error"]:
             it["state"], it["note"] = "not applied", it["error"]
@@ -7940,7 +8550,7 @@ def run(args):
     for it, k, words in unheard:
         s = steps[k]
         it["note"] = "step %d (%s) %s and keeps its own %s" % (k + 1, s["id"], "is approved" if s.get("status") == "approved" else "was changed by hand", " and ".join(words))
-        say("RULE NOT SHOWN: %s, so what this new rule says is not in the manual: %s" % (it["note"], "; ".join("%s \"%s\"" % (f, it["rule"][f]) for f in words)))
+        say("RULE NOT SHOWN: %s, so what this new rule says is not in the manual: %s" % (it["note"], "; ".join("%s \"%s\"" % (f, ", ".join(x.get("file") or x.get("url") for x in it[f]) if f in ("pictures", "links") else it["rule"][f]) for f in words)))
     for e in lost:
         say("EDIT LOST: %s (%s), %s: %s" % ("step %s" % e.get("step") if e.get("step") else "chapter", e.get("title"), e["what"], e["reason"]))
     for x in replan.get("taken_out", []):
@@ -8001,11 +8611,18 @@ def run(args):
             names[file_name] = {"name": p.finfo[p.fast[uid]["mesh"]]["shown"], "kind": "screw"}
             continue
         label = p.label(uid) if uid not in p.rule_name_unit else p._labels[file_name]
-        word = kind_word.get(kind, kind)
+        # a small bearing under a screw head goes on like a washer, but it is not called one
+        word = "bearing" if kind == "washer" and "bearing" in label.lower() else kind_word.get(kind, kind)
         names[file_name] = {"name": cap(label), "kind": "" if word and word.split()[-1] in label.lower() else word}
     clean = [{k: v for k, v in s.items() if not k.startswith("_")} for s in steps]
+    # a chapter all of whose parts went into modules or optional chapters has nothing to show; one the owner changed by hand stays
+    used = {s["chapter"] for s in steps} | {c["id"] for c in chapters if c.get("pinned") or c.get("edited")}
+    if any(c["id"] not in used for c in chapters):
+        chapters = [dict(c, context=[x for x in c.get("context", []) if x in used]) for c in chapters if c["id"] in used]
     out = {"version": 1, "model": "model/model.glb", "questions": "review/questions.json", "answers": "review/answers.json",
-           "names": names, "chapters": chapters, "steps": clean}
+           **{k: old[k] for k in ("title", "logo") if (old or {}).get(k)},        # the owner's: the plan does not know them
+           **({"cover": cover} if cover else {}),
+           "names": names, "chapters": chapters, "steps": clean, **({"cables": [ways[x] for x in ways if x in laid]} if laid else {})}
     if replan.get("taken_out"):
         out["taken_out"] = replan["taken_out"]
     text = json.dumps(out, indent=1, ensure_ascii=False, default=_plain)
@@ -8102,6 +8719,13 @@ def as_it_stands(args):
     for b, it in p.rule_belt.items():                   # settled while planning: the plan that made these steps followed it
         if it["state"] is None and b not in p.belt_off:
             it["state"] = "applied"
+    called = "|".join(re.escape(x) for x in sorted({the(p.label(u)) for u in p.ids}, key=len, reverse=True))      # the longest first: a name can have ", " or " and " in it
+    for s in steps:                                     # which parts a warning of shut_flag is about: found again by their names
+        for f in s["flags"]:
+            m = re.match(r"placing this leaves no straight way in for ((?:%s)(?:(?:, | and )(?:%s))*), which still has to come$" % (called, called), f)      # none with "2 more"
+            if m:
+                about = re.findall(called, m.group(1))
+                p.shut_said[f].append((set(step_units(s)), [u for u in p.ids if the(p.label(u)) in about]))
     least_blocked(p, steps, chapters, as_it_stands=True)
     checks = verify(p, steps, chapters)
     found = write_flags(p, steps, chapters, checks)

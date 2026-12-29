@@ -438,6 +438,110 @@ def before_holds_back_a_screw():
 
 
 @case
+def before_holds_back_a_screw_over_chapters():
+    """The same rule when the part to wait for comes in a later chapter, and when the screw would travel on a bench build: a screw
+    that carries a tension bearing goes in once the belt's last pulley is there, not when the one plate it is turned into is."""
+    plate = drill(drill(box(60, 40, 8), HOLES, 1.6), [(50, 20)], 1.3)
+    items = [("base-1", "base", "part", drill(box(80, 60, 10), [(x + 10, y + 10) for x, y in HOLES], 1.4), (0, 0, 0), {"chapter": "Frame"}),
+             ("Unit-1/plate-1", "plate", "part", plate, (10, 10, 10), {"chapter": "Unit", "group": "Unit-1"}),
+             ("Unit-1/block-1", "block", "part", box(10, 20, 6), (25, 20, 18), {"chapter": "Unit", "group": "Unit-1"})]
+    items += [("M3_14mm-%d" % (i + 1), "M3_14mm", "fastener", screw(14), (x + 10, y + 10, 18), {"chapter": "Unit"}) for i, (x, y) in enumerate(HOLES)]
+    items += [("tension_screw-1", "tension_screw", "fastener", screw(12), (60, 30, 22), {"chapter": "Unit"}),
+              ("roller-1", "roller", "washer", ring(8, 3.2, 4), (60, 30, 18), {"chapter": "Unit"}),
+              ("knob-1", "knob", "part", box(10, 10, 6), (45, 45, 18), {"chapter": "Knob"})]
+    group = {"id": "Unit-1", "file": "Unit", "folder": None, "chapter": "Unit", "members": ["Unit-1/plate-1", "Unit-1/block-1"], "contents": None}
+    model = model_of(items, "waits", chapters=["Frame", "Unit", "Knob"], groups=[group])
+    bench = {"rule": "build", "group": "Unit-1", "where": "bench"}
+    first = lambda p, u: min(i for i, s in enumerate(p.steps) if u in p.units(s))
+    free = planned("waits", *model, rules=[bench])
+    need(first(free, "tension_screw-1") < first(free, "knob-1"), "this model is no test any more: %s" % free.titles())
+    p = planned("waits", rules=[bench, {"rule": "before", "first": "M3_14mm-1", "then": "tension_screw-1"}])
+    need("RULE NOT APPLIED" not in p.out and first(p, "M3_14mm-1") < first(p, "tension_screw-1"), (p.titles(), p.out))
+    need(first(p, "roller-1") == first(p, "tension_screw-1"), "the roller goes in with its screw: %s" % p.titles())
+    p = planned("waits", rules=[bench, {"rule": "before", "first": "knob-1", "then": "tension_screw-1"}])
+    need("RULE NOT APPLIED" not in p.out and first(p, "knob-1") < first(p, "tension_screw-1"), (p.titles(), p.out))
+
+
+@case
+def a_belt_laid_in_early():
+    """What the step of such a belt says: it is looped over the pulleys that stand in front of the reader now, never over one that is
+    somewhere else, and the last pulley's step says that the belt goes over it."""
+    def cyl(d, h):
+        return m3.Manifold.cylinder(h, d / 2, d / 2, 48)
+    def loop(r, t, h, far):
+        hull = lambda q, z: m3.Manifold.batch_hull([m3.Manifold.cylinder(z, q, q, 48), m3.Manifold.cylinder(z, q, q, 48).translate((far, 0, 0))])
+        return hull(r + t, h) - hull(r, 3 * h).translate((0, 0, -h))
+    pulley = lambda n, x, ch: ("GT2 pulley %s-1" % n, "GT2 pulley %s" % n, "pulley", cyl(12, 10) - cyl(5, 30).translate((0, 0, -10)), (x, 20, 6), {"chapter": ch})
+    base = ("base-1", "base", "part", box(100, 40, 6), (0, 0, 0), {"chapter": "Drive", "fixed": True})
+    roof = box(100, 40, 14) - box(84, 60, 10).translate((8, -10, -0.01))
+    order = lambda *c: {"rule": "chapter order", "order": list(c)}
+    belt = lambda ch: ("GT2 belt-1", "GT2 belt", "belt", loop(6.0, 1.4, 6, 60), (20, 20, 8), {"chapter": ch})
+    step = lambda p, u: next(s for s in p.steps if u in p.units(s))
+    said = lambda p, u: " ".join([step(p, u)["text"]] + [n["text"] for n in step(p, u)["notes"]])
+    # one pulley is there, the other comes later, and then a hub that sits in it
+    p = planned("early_one", *model_of([base, pulley("A", 20, "Drive"), ("housing-1", "housing", "part", drill(roof, [(80, 20)], 7), (0, 0, 6), {"chapter": "Top"}), belt("Top"),
+                                        pulley("B", 80, "Pulleys"), ("hub-1", "hub", "part", cyl(5, 10), (80, 20, 6), {"chapter": "Hub"})], "early_one", chapters=["Drive", "Top", "Pulleys", "Hub"]),
+                rules=[order("Drive", "Top", "Pulleys", "Hub")])
+    t = said(p, "GT2 belt-1")
+    need("loosely" in step(p, "GT2 belt-1")["title"], "this model is no test any more: %s" % p.titles())
+    need("Loop it over the GT2 a pulley and leave its other end free." in t and "Later it also goes over the GT2 b pulley." in t, t)
+    need("goes over this pulley too" in said(p, "GT2 pulley B-1") and "pulley too" not in said(p, "hub-1"), (t, said(p, "GT2 pulley B-1"), said(p, "hub-1")))
+    # both are there: no end is left, and the step of the housing does not say it again
+    p = planned("early_both", *model_of([base, pulley("A", 20, "Drive"), pulley("B", 80, "Drive"), ("housing-1", "housing", "part", roof, (0, 0, 6), {"chapter": "Top"}),
+                                         ("foot-1", "foot", "part", box(10, 10, 8), (0, 0, -8), {"chapter": "Belt"}), belt("Belt")], "early_both", chapters=["Drive", "Top", "Belt"]), rules=[order("Drive", "Top", "Belt")])
+    t = said(p, "GT2 belt-1")
+    need("Loop it over" in t and "other end" not in t and "goes over its pulleys here" not in said(p, "housing-1"), (p.titles(), t, said(p, "housing-1")))
+    # the belt travels on a unit that is built on the bench: the pulley on the machine is not there yet
+    unit = {"chapter": "Unit", "group": "Unit-1"}
+    items = [base[:5] + ({"chapter": "Frame", "fixed": True},), pulley("A", 20, "Frame"), ("Unit-1/carrier-1", "carrier", "part", box(55, 40, 2), (45, 0, 6), unit),
+             ("Unit-1/GT2 pulley B-1", "GT2 pulley B", "pulley", cyl(12, 7) - cyl(5, 30).translate((0, 0, -10)), (80, 20, 8), unit), ("Unit-1/GT2 belt-1", "GT2 belt", "belt", loop(6.0, 1.4, 5, 60), (20, 20, 9), unit),
+             ("Unit-1/housing-1", "housing", "part", box(55, 40, 12) - box(57, 20, 8).translate((-1, 10, -0.01)), (45, 0, 8), unit)]
+    group = {"id": "Unit-1", "file": "Unit", "folder": None, "chapter": "Unit", "members": [i[0] for i in items[2:]], "contents": None}
+    p = planned("early_bench", *model_of(items, "early_bench", chapters=["Frame", "Unit"], groups=[group]), rules=[order("Frame", "Unit"), {"rule": "build", "group": "Unit-1", "where": "bench"}])
+    t = said(p, "Unit-1/GT2 belt-1")
+    need("loosely" in step(p, "Unit-1/GT2 belt-1")["title"] and "Later it goes over the GT2 a pulley and the GT2 b pulley." in t and "Loop it" not in t, (p.titles(), t))
+
+
+@case
+def before_holds_back_only_what_it_names():
+    """A screw that waits over chapters does not take more with it than the rule says: its own nut never keeps it waiting, the other
+    screws of the plate go in, a part that has to come after it waits too, and an optional chapter does not wait for a later one."""
+    order = ["Frame", "Post", "Foot"]
+    before = lambda f, s: {"rule": "before", "first": f, "then": s}
+    first = lambda p, u: min(i for i, s in enumerate(p.steps) if u in p.units(s))
+    applied = lambda p: [r["state"] for r in p.report["rules"] if r["rule"]["rule"] == "before"]
+    base = drill(drill(box(120, 60, 10), [(x + 10, y + 10) for x, y in HOLES], 1.4), [(30, 30), (50, 30)], 1.6)
+    items = [("base-1", "base", "part", base, (0, 0, 0), {"chapter": "Frame"}),
+             ("plate-1", "plate", "part", drill(drill(box(60, 40, 8), HOLES, 1.6), [(20, 20), (40, 20)], 1.6), (10, 10, 10), {"chapter": "Frame"}),
+             ("post-1", "post", "part", box(10, 20, 30), (75, 10, 10), {"chapter": "Post"}),
+             ("foot-1", "foot", "part", box(20, 20, 8), (95, 35, 10), {"chapter": "Foot"})]
+    items += [("M3_14mm-%d" % (i + 1), "M3_14mm", "fastener", screw(14), (x + 10, y + 10, 18), {"chapter": "Frame"}) for i, (x, y) in enumerate(HOLES)]
+    items += [("M3_22mm-%d" % (i + 1), "M3_22mm", "fastener", screw(22), (x, 30, 18), {"chapter": "Frame"}) for i, x in enumerate((30, 50))]
+    items += [("M3_nut-%d" % (i + 1), "M3_nut", "nut", nut(), (x, 30, -2.4), {"chapter": "Frame"}) for i, x in enumerate((30, 50))]
+    model = model_of(items, "names", chapters=order)
+    free = planned("names", *model)
+    p = planned("names", rules=[before("M3_nut", "M3_22mm")])
+    need(p.titles() == free.titles(), "a nut and its own screw: the plan stays as it is: %s" % p.titles())
+    p = planned("names", rules=[before("M3_14mm-1", "M3_14mm-2")])
+    need(p.titles() == free.titles(), "two screws of one step: the plan stays as it is: %s" % p.titles())
+    p = planned("names", rules=[before("foot-1", "M3_14mm-2")])
+    need(applied(p) == ["applied"] and first(p, "foot-1") < first(p, "M3_14mm-2"), (p.titles(), p.out))
+    need(all(first(p, "M3_14mm-%d" % i) < first(p, "post-1") for i in (1, 3, 4)), "the other three hold the plate: %s" % p.titles())
+    p = planned("names", rules=[before("foot-1", "M3_14mm-1"), before("M3_14mm-1", "post-1")])
+    need(applied(p) == ["applied"] * 2 and first(p, "foot-1") < first(p, "M3_14mm-1") < first(p, "post-1"), (p.titles(), p.out))
+    # what the screw waits for comes in the same chapter: the screws of the plate stay one step
+    knob = ("knob-1", "knob", "part", box(8, 8, 6), (22, 24, 18), {"chapter": "Frame"})
+    p = planned("names_here", *model_of(items + [knob], "names_here", chapters=order), rules=[before("knob-1", "M3_14mm-1")])
+    need(applied(p) == ["applied"] and first(p, "knob-1") < first(p, "M3_14mm-1") == first(p, "M3_14mm-4"), (p.titles(), p.out))
+    items[0] = items[0][:3] + (drill(base, [(90, 22)], 1.4),) + items[0][4:]
+    items += [("cap-1", "cap", "part", drill(box(16, 16, 6), [(5, 12)], 1.6), (85, 10, 10), {"chapter": "Frame"}), ("M3_10mm-1", "M3_10mm", "fastener", screw(10), (90, 22, 16), {"chapter": "Frame"})]
+    p = planned("names_opt", *model_of(items, "names_opt", chapters=order), rules=[before("foot-1", "M3_10mm-1"), {
+        "rule": "optional", "units": ["cap-1", "M3_10mm-1"], "after": "Frame", "title": "Cap", "condition": "Only without the tool."}])
+    s = p.steps[first(p, "M3_10mm-1")]
+    need(first(p, "M3_10mm-1") < first(p, "foot-1") and not any("FORCED" in f for f in s["flags"]), (p.titles(), s["flags"]))
+
+
+@case
 def one_part():
     p = planned("one", *model_of([("bracket-1", "bracket", "part", box(40, 30, 10), (0, 0, 0), {})], "one"))
     need(p.titles() == ["Start with the bracket"], p.titles())
@@ -571,6 +675,24 @@ def nuts_and_washers():
 
 
 @case
+def washers_without_their_screws():
+    """The owner moves the screws of a step into a step of their own by hand; the washers and nuts stay behind and are the planner's."""
+    items = [("base-1", "base", "part", drill(box(40, 30, 10), HOLES, 1.6), (0, 0, 0), {}), ("top_plate-1", "top_plate", "part", drill(box(40, 30, 5), HOLES, 1.6), (0, 0, 10), {})]
+    items += lot("DIN 125 M3 washer", "washer", ring(7, 3.2, 0.5), 15) + lot("ISO 4762 M3 x 20 --- 18N", "fastener", screw(20), 15.5) + lot("DIN 934 M3", "nut", nut(), -2.4)
+    for moved, text in ((4, "in another step."), (1, "Also the M3 washer and the M3 nut: their screws are in another step.")):
+        p = planned("alone", *model_of(items, "bolted"))
+        old, take = p.steps[2], {"ISO 4762 M3 x 20 --- 18N-%d" % i for i in range(1, moved + 1)}
+        mine = dict(old, id=old["id"] + "-b", title="My screws", pinned=True, parts=[dict(x, units=[u for u in x["units"] if u in take]) for x in old["parts"] if take & set(x["units"])])
+        old["parts"] = [x for x in (dict(x, units=[u for u in x["units"] if u not in take]) for x in old["parts"]) if x["units"]]
+        p.doc["steps"].insert(3, mine)
+        jsave(os.path.join(p.work, "steps.json"), p.doc)
+        q = planned("alone")
+        need("My screws" in q.titles() and len(q.steps) == 4, q.titles())
+        rest = q.steps[q.at("DIN 934 M3-1")]
+        need(rest["title"] != "My screws" and text in rest["text"], (rest["title"], rest["text"]))
+
+
+@case
 def nuts_in_pockets():
     low = drill(box(40, 30, 10), HOLES, 1.6)
     for x, y in HOLES:
@@ -637,6 +759,54 @@ def chapter_called_after_its_sub_assembly():
     group.update(id="Assem2-1", file="Assem2", chapter="Assem2", members=[i[0] for i in items[1:]])
     p = planned("cad-named", *model_of(items, "machine", chapters=["Frame", "Assem2"], groups=[group]))
     need([c["title"] for c in p.doc["chapters"]][1:] == ["Build the block sub-assembly on the bench", "Mount the block sub-assembly"], [c["title"] for c in p.doc["chapters"]])
+    # ... or as the owner's rule calls it
+    p = planned("rule-named", *model_of(items, "machine", chapters=["Frame", "Assem2"], groups=[group]), rules=[{"rule": "build", "group": "Assem2-1", "where": "bench", "name": "slide unit"}])
+    need([c["title"] for c in p.doc["chapters"]][1:] == ["Build the slide unit on the bench", "Mount the slide unit"], [c["title"] for c in p.doc["chapters"]])
+
+
+@case
+def sub_assembly_named_like_its_chapter():
+    """A sub-assembly that is a small part of its chapter, and a rule that says it IS what the chapter is about."""
+    rest = {"chapter": "Slide"}
+    items = [("base-1", "base", "part", box(120, 40, 10), (0, 0, 0), {"chapter": "Frame"}),
+             ("Assem2-1/block-1", "block", "part", box(20, 20, 12), (50, 10, 10), dict(rest, group="Assem2-1")),
+             ("Assem2-1/clip-1", "clip", "part", box(10, 20, 6), (55, 10, 22), dict(rest, group="Assem2-1"))]
+    items += [("%s-1" % n, n, "part", box(14, 14, 8 + i), at, rest)
+              for i, (n, at) in enumerate((("stop_left", (3, 3, 10)), ("stop_right", (100, 3, 10)), ("foot_left", (3, 23, 10)), ("foot_right", (100, 23, 10))))]
+    group = {"id": "Assem2-1", "file": "Assem2", "folder": None, "chapter": "Slide", "members": ["Assem2-1/block-1", "Assem2-1/clip-1"],
+             "matrix": [float(v) for v in np.eye(4).reshape(-1)]}
+    p = planned("like-chapter", *model_of(items, "machine", chapters=["Frame", "Slide"], groups=[group]), rules=[{"rule": "build", "group": "Assem2-1", "where": "bench", "name": "slide"}])
+    need([(c["id"], c["title"]) for c in p.doc["chapters"]][1:] == [("slide", "Build the slide on the bench"), ("slide-mount", "Mount the slide")], p.doc["chapters"])
+
+
+@case
+def sub_assembly_with_only_optional_parts_left():
+    """All parts of a sub-assembly belong to an optional chapter: there is nothing of it to decide about, and it plans."""
+    rest = {"chapter": "Top"}
+    items = [("base-1", "base", "part", box(120, 40, 10), (0, 0, 0), {"chapter": "Frame"}),
+             ("post-1", "post", "part", box(14, 14, 30), (3, 3, 10), rest),
+             ("Tool-1/block-1", "block", "part", box(20, 20, 12), (50, 10, 10), dict(rest, group="Tool-1")),
+             ("Tool-1/clip-1", "clip", "part", box(10, 20, 6), (55, 10, 22), dict(rest, group="Tool-1"))]
+    group = {"id": "Tool-1", "file": "Tool", "folder": None, "chapter": "Top", "members": ["Tool-1/block-1", "Tool-1/clip-1"],
+             "matrix": [float(v) for v in np.eye(4).reshape(-1)]}
+    p = planned("only-optional", *model_of(items, "machine", chapters=["Frame", "Top"], groups=[group]),
+                rules=[{"rule": "optional", "units": ["Tool-1/block-1", "Tool-1/clip-1"], "after": "Frame", "title": "Tool", "condition": "Only for a machine with the tool."}])
+    need([c["title"] for c in p.doc["chapters"] if c.get("optional")] == ["Tool"] and len(p.steps) >= 4, (p.titles(), p.doc["chapters"]))
+    used = {s["chapter"] for s in p.steps}
+    need(all(c["id"] in used and set(c["context"]) <= used for c in p.doc["chapters"]), "a chapter without a step is left: %s" % p.doc["chapters"])
+
+
+@case
+def bearing_says_which_side_goes_in():
+    """A tapered roller bearing in a blind seat: the note tells the side by the inner ring that stands out, for a bearing either way round."""
+    seat = box(60, 60, 30) - m3.Manifold.cylinder(12, 20, 20, 96).translate((30, 30, 18))
+    def cone(flip):
+        man = ring(40, 30, 9) + ring(26, 17, 12) + (ring(30.2, 25.8, 4)).translate((0, 0, 3))
+        return man.rotate((180, 0, 0)).translate((0, 0, 12)) if flip else man
+    for flip, want in ((False, "that side looks towards you, the flat side goes in first"), (True, "that side goes in first")):
+        p = planned("cone-%d" % flip, *model_of([("housing-1", "housing", "part", seat, (0, 0, 0), {}), ("HR32003XJ-1", "HR32003XJ", "bearing", cone(flip), (30, 30, 18), {})], "hub"))
+        said_ = [n["text"] for s in p.steps for n in s["notes"] if "one way only" in n["text"]]
+        need(len(said_) == 1 and "about 3 mm" in said_[0] and said_[0].endswith(want + "."), (flip, said_, p.titles()))
 
 
 @case
@@ -804,6 +974,31 @@ def first_plan_only_once():
     need(any(q.startswith(GENERAL) for q in p.questions), "names and screw heads say nothing about the order: the questions are still open")
     p = planned("once", rules=[{"rule": "overlap meant", "part": "tower_1-1", "why": "test"}])
     need(any(q.startswith(GENERAL) for q in p.questions), "a settled doubt says nothing about the order: the questions are still open")
+
+
+@case
+def rules_that_are_not_the_owners_word():
+    """"by" in a rule, or once for the file: its notes carry that source and are not confirmed; the owner's stay as they were."""
+    parts, meshes = machine()
+    rules = [{"rule": "step", "part": "tower_1-1", "note": "from the guide", "by": "assembly guide, step 4"}, {"rule": "step", "part": "driver_pcb-1", "note": "from the owner"},
+             {"rule": "action", "title": "Measure it", "text": "With a ruler.", "after": "tower_1-1", "warning": "careful", "why": "it was off once", "by": "a measurement"}]
+    note = lambda p, text: next(((n["source"], n["confirmed"]) for s in p.steps for n in s["notes"] if n["text"] == text), None)
+    p = planned("by", parts, meshes, rules=rules)
+    got = [note(p, x) for x in ("from the guide", "from the owner", "careful")]
+    need(got == [("assembly guide, step 4", False), ("owner", True), ("a measurement", False)], got)
+    need(any(s["why"] == "the rule of a measurement: it was off once" for s in p.steps), [s["why"] for s in p.steps])
+    # the owner confirms the note of the guide in the page: a new plan keeps that, and does not write the note twice
+    path = os.path.join(SCRATCH, "by", "steps.json")
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    for s in doc["steps"]:
+        for n in s["notes"]:
+            n["confirmed"] = n["confirmed"] or n["text"] == "from the guide"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+    p = planned("by", rules=rules)
+    need(note(p, "from the guide") == ("assembly guide, step 4", True) and note(p, "careful") == ("a measurement", False), [n for s in p.steps for n in s["notes"]])
+    need(sum(n["text"] == "from the guide" for s in p.steps for n in s["notes"]) == 1, "the note stands twice")
 
 
 # ====================================================================== cases: match_names.py

@@ -35,6 +35,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   padding-top: env(safe-area-inset-top);
   background: var(--panel); border-bottom: 1px solid var(--rule);
 }
+#docName { color: var(--muted); }
+#docName:not([hidden])::after { content: "\203a"; margin: 0 8px; }
+@media (max-width: 859px) { #docName { display: none; } }
 #crumb { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #counter { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: transparent; }
@@ -59,6 +62,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 /* ---------------------------------------------------------------- 3D stage */
 #stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; background: var(--stage); overflow: hidden; }
 #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+/* a step with nothing to show in 3D (print the parts, solder a cable): its first picture takes the place */
+#stagePhoto { position: absolute; inset: 0; width: 100%; padding: 60px 24px 20px; display: grid; grid-template-rows: minmax(0, max-content) auto; gap: 10px; place-items: center; align-content: center; border: 0; background: var(--stage); color: #30363d; font: inherit; cursor: zoom-in; }
+#stagePhoto img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; border-radius: 10px; background: #fff; }
+#stagePhoto span { max-width: 640px; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+#stagePhoto:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
 #gl:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 #stageBtns { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; align-items: center; }
 #stageLeft { position: absolute; top: 10px; left: 10px; display: flex; gap: 8px; }
@@ -77,6 +85,8 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #ccBox { width: min(680px, 100%); max-height: 100%; overflow: auto; padding: 20px 22px; border-radius: 14px; background: var(--panel); border: 1px solid var(--rule); box-shadow: 0 8px 30px rgba(0, 0, 0, .10); display: grid; gap: 10px; }
 #ccKicker { color: var(--accent-ink); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 #ccTitle { margin: 0; font-size: 24px; line-height: 1.2; }
+#ccLogo { height: 34px; max-width: 70%; object-fit: contain; object-position: left; justify-self: start; }
+#ccLogo[hidden] { display: none; }
 #ccPic { width: min(300px, 70%); aspect-ratio: 1; justify-self: center; border-radius: 10px; background: #fff; }
 #ccCols { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; }
 #ccCols h3 { margin: 0 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -87,15 +97,55 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #ccParts .nm { min-width: 0; overflow-wrap: anywhere; }
 #ccParts .kd { display: block; color: var(--muted); font-size: 12px; }
 #ccTools { display: flex; flex-wrap: wrap; gap: 6px; }
+#ccLinks { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+#ccLinks a { display: inline-block; padding: 5px 12px; border-radius: 14px; border: 1px solid var(--rule); background: #fff; color: var(--accent-ink); font-size: 14px; font-weight: 600; text-decoration: none; }
+#ccLinks a:hover { border-color: var(--accent); text-decoration: underline; }
+#ccLinks a::after { content: "\2197"; margin-left: 5px; font-weight: 400; opacity: .7; }
+#ccTips { margin: 0; padding: 0 0 0 18px; display: grid; gap: 4px; font-size: 14px; line-height: 1.4; }
+#ccTips li::marker { color: var(--accent); }
+#ccBox.help #ccCols { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
+#ccBox.help #ccTipsBox { order: -1; }
+#ccBox.help #ccTipsBox h3 { display: none; }
 #ccTools span { padding: 3px 10px; border-radius: 12px; border: 1px solid var(--rule); font-size: 13px; }
 #ccGo { justify-self: end; position: sticky; bottom: 0; min-height: 44px; padding: 0 22px; border-radius: 10px; border: 1px solid var(--accent); font-weight: 600; box-shadow: 0 0 0 6px var(--panel); }
 @media (max-width: 859px) { #ccBox { padding: 14px; } #ccTitle { font-size: 20px; } #ccCols { grid-template-columns: minmax(0, 1fr); gap: 10px; } #ccPic { width: min(200px, 60%); } }
-#pickInfo {
-  position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px);
-  padding: 6px 10px; border-radius: 8px; background: rgba(26, 29, 33, .88); color: #fff; font-size: 13px;
-  overflow-wrap: anywhere;
+/* the cover: what is built on the left, everything it takes on the right; one below the other where there is no room */
+#chapterCard { container-type: size; }
+#ccBox.cover #ccTitle { font-size: 30px; }
+#ccBox.cover #ccPic { width: min(380px, 80%, max(90px, 100cqh - 276px)); }
+@container (min-width: 760px) {
+  #ccBox.cover { width: min(1040px, 100%); padding: 28px 30px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-template-rows: auto auto auto 1fr auto; column-gap: 34px; overflow: hidden; }
+  #ccBox.cover > * { grid-column: 1; }
+  #ccBox.cover #ccPic { width: min(380px, 100%, max(90px, 100cqh - 276px)); }      /* a low window: smaller, or it runs under the button */
+  #ccBox.cover #ccCols { grid-column: 2; grid-row: 1 / -1; grid-template-columns: minmax(0, 1fr); align-content: start; overflow: auto; max-height: calc(100vh - 170px); max-height: calc(100dvh - 170px); }
+  #ccBox.cover #ccGo { grid-row: 5; align-self: end; justify-self: start; }      /* the last row, also without a logo: the row before it is as high as the card */
 }
-#pickInfo small { opacity: .75; }
+@container (max-width: 759.98px) {      /* the button goes over the whole foot of the cover: no row shows below it, and at the end of the list it covers none */
+  #ccBox.cover { padding: 14px; }
+  #ccBox.cover #ccCols { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
+  #ccBox.cover #ccGo, #ccBox.help #ccGo { justify-self: stretch; box-shadow: 0 0 0 14px var(--panel), 0 3px 0 13px var(--panel); }
+}
+@container (max-width: 759.98px) and (max-height: 520px) {      /* a phone: the picture beside the name, or the button would cover half of it */
+  #ccBox.cover { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  #ccBox.cover > * { grid-column: 1 / -1; }
+  #ccBox.cover > #ccLogo, #ccBox.cover > #ccKicker, #ccBox.cover > #ccTitle { grid-column: 1; }
+  #ccBox.cover { row-gap: 6px; }
+  #ccBox.cover #ccCols { padding-bottom: 10px; }
+  #ccBox.cover #ccLogo { height: 26px; }
+  #ccBox.cover #ccTitle { font-size: min(24px, 8.5cqh); align-self: start; }
+  #ccBox.cover #ccPic { grid-column: 2; grid-row: 1 / span 3; align-self: center; width: min(42cqw, 100cqh - 150px, 190px); }
+}
+/* the name of the part that was clicked, beside the place that was clicked (main.js sets left and top) */
+#pickInfo {
+  position: absolute; max-width: min(300px, calc(100% - 16px)); z-index: 2; pointer-events: none;
+  padding: 8px 12px; border-radius: 10px; background: rgba(26, 29, 33, .94); color: #fff; font-size: 15px; line-height: 1.3;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .22); overflow-wrap: anywhere;
+}
+#pickInfo small { display: block; font-size: 13px; opacity: .8; }
+#hint {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100% - 24px); pointer-events: none;
+  padding: 7px 14px; border-radius: 18px; background: rgba(26, 29, 33, .86); color: #fff; font-size: 14px; line-height: 1.3; text-align: center;
+}
 #loading {
   position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; justify-items: center;
   background: var(--stage); color: var(--muted);
@@ -132,9 +182,38 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #parts .nm { min-width: 0; overflow-wrap: anywhere; }
 #parts .kd { display: block; color: var(--muted); font-size: 12px; }
 
+/* web pages a step names */
+#links { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+#links:empty { display: none; }
+#links a { display: inline-block; padding: 7px 12px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent-ink); font-size: 14px; line-height: 1.3; text-decoration: none; overflow-wrap: anywhere; }
+#links a:hover { text-decoration: underline; }
+#links a::after { content: ' \2197'; content: ' \2197' / ''; }      /* the arrow is not read out, where the browser knows how to say so */
+
+/* the owner's own pictures of a step: two beside each other, one alone over the whole width */
+#photos { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#photos:empty { display: none; }
+#photos li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+#photos button { display: block; width: 100%; padding: 0; border: 1px solid var(--rule); border-radius: 10px; background: #fff; overflow: hidden; cursor: zoom-in; }
+#photos button:hover { border-color: var(--accent); }
+#photos img { display: block; width: 100%; height: 132px; object-fit: contain; }
+#photos li:last-child:nth-child(odd) img { height: 190px; }
+#photos .cap { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.3; color: #30363d; overflow-wrap: anywhere; }
+#photos .gone { padding: 8px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; overflow-wrap: anywhere; }
+#photoView { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(20, 24, 28, .86); }
+#photoView figure { margin: 0; max-width: 100%; max-height: 100%; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 10px; justify-items: center; }
+#photoView img { max-width: 100%; max-height: calc(100vh - 110px); max-height: calc(100dvh - 110px); object-fit: contain; border-radius: 8px; background: #fff; }
+#photoView figcaption { max-width: 760px; color: #fff; text-align: center; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+#photoView figcaption:empty { display: none; }
+#photoView button { position: absolute; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .92); color: #3d4652; }
+#photoView button:hover { background: #fff; color: var(--ink); }
+#photoView svg { width: 22px; height: 22px; }
+#pvClose { top: 12px; right: 12px; }
+#pvPrev { left: 12px; top: 50%; transform: translateY(-50%); }
+#pvNext { right: 12px; top: 50%; transform: translateY(-50%); }
+
 #tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 #tools:empty, #parts:empty { display: none; }
-#tools span { padding: 3px 10px; border-radius: 12px; border: 1px solid var(--rule); font-size: 13px; white-space: nowrap; }
+#tools span { padding: 3px 10px; border-radius: 12px; border: 1px solid var(--rule); font-size: 13px; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
 #tools span::before { content: "Tool: "; color: var(--muted); }
 
 #notes { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
@@ -157,7 +236,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 #nav button:hover:not(:disabled) { background: var(--tile); }
 button.primary, #nav button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 #nav button.primary:hover:not(:disabled) { background: #de5d12; }
-button:disabled { opacity: .4; cursor: default; }
+button:disabled, #nav[inert] button, #menuBtn[inert] { opacity: .4; cursor: default; }      /* inert: while the model loads */
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.quiet:focus-visible { outline: none; }           /* focus handed back by the page, not reached with the keyboard */
 
@@ -174,6 +253,7 @@ button.quiet:focus-visible { outline: none; }           /* focus handed back by 
 #toc h3 button { min-height: 32px; padding: 4px 16px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 #toc h3 .opt { margin-left: 8px; padding: 1px 7px; border-radius: 8px; background: #eaf1fb; border: 1px solid #bfd0ea; color: #1d4a86; font-size: 10px; letter-spacing: .04em; }
 #toc .tocOpt { margin: 0 16px 4px; color: #1d4a86; font-size: 12px; }
+#toc .tocNeed { font-weight: 600; }
 #toc .tocState { margin: 6px 12px 2px; padding: 6px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; }
 #toc ol { list-style: none; margin: 0; padding: 0; }
 #toc button {
@@ -403,6 +483,11 @@ article.q[data-state="notapplied"] .qNote { padding: 6px 9px; border-radius: 8px
   #doubts li { padding: 6px 9px; font-size: 13px; }
   #qHead { padding: 8px 12px; } #qScroll { padding: 10px 10px 30px; }
   #tools, #notes { margin-bottom: 8px; }
+  #photos { margin-bottom: 8px; }
+  #stagePhoto { padding: 54px 10px 10px; }
+  #stagePhoto span { font-size: 12.5px; }
+  #photos img { height: 104px; }
+  #photos li:last-child:nth-child(odd) img { height: 140px; }
   #nav { padding-top: 8px; }
   #rvBar { gap: 6px; } #rvBar button { padding: 0 10px; }
 }
@@ -413,9 +498,10 @@ article.q[data-state="notapplied"] .qNote { padding: 6px 9px; border-radius: 8px
   #parts { display: grid; gap: 6px; overflow: visible; margin: 0 0 8px; padding: 0; }
   #parts li { max-width: none; }
 }
+@media (max-width: 700px) and (max-height: 520px) { #replay span { display: none; } #nav { grid-template-columns: 1fr auto 1.3fr; } #replay { min-width: 48px; } }      /* a small one: three words have no room */
 
 /* ---------------------------------------------------------------- capture: only the picture */
-body.bare #bar, body.bare #panel, body.bare #stageBtns, body.bare #stageLeft, body.bare #pickInfo, body.bare #notice, body.bare #manualState, body.bare #chapterCard, body.bare #qView { display: none; }
+body.bare #bar, body.bare #panel, body.bare #stageBtns, body.bare #stageLeft, body.bare #pickInfo, body.bare #hint, body.bare #notice, body.bare #manualState, body.bare #chapterCard, body.bare #photoView, body.bare #qView { display: none; }
 body.bare #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "stage"; }
 
 @media (prefers-reduced-motion: reduce) { #progressFill { transition: none; } }

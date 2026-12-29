@@ -113,6 +113,8 @@ body.compact .step .optional { font-size: 7pt; padding: 0.3mm 1.4mm 0.4mm; }
 .step .num { font-size: 25pt; font-weight: 700; line-height: 0.9; min-width: 11mm; font-variant-numeric: tabular-nums; }
 .step h2 { font-size: 12pt; line-height: 1.2; font-weight: 700; }
 .step .text { margin-top: 0.7mm; font-size: 9.5pt; }
+.step .link { margin-top: 0.7mm; font-size: 9pt; overflow-wrap: anywhere; }
+.step .link a { color: inherit; font-weight: 700; }
 .step .mark, .mark {
   font-size: 6.5pt; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; white-space: nowrap;
   border: 0.3mm dashed #333; border-radius: 1.2mm; padding: 0.5mm 1.8mm; color: #222; margin-top: 0.6mm;
@@ -128,6 +130,10 @@ body.compact .step .optional { font-size: 7pt; padding: 0.3mm 1.4mm 0.4mm; }
 .side .tools { margin-bottom: 2.5mm; }
 .side .result { border: 0.2mm solid #999; border-radius: 1.2mm; overflow: hidden; max-width: 68mm; }   /* 560 pixels: 200 dots per inch end at 71 mm */
 .side .result img { width: 100%; height: auto; aspect-ratio: var(--pic-ar); }
+.photos { display: flex; flex-wrap: wrap; gap: 2mm 4mm; margin-top: 2mm; align-items: flex-start; }
+.photos figure { flex: 0 1 auto; max-width: 84mm; margin: 0; }
+.photos img { display: block; max-width: 100%; max-height: 52mm; width: auto; height: auto; border: 0.2mm solid #999; border-radius: 1.2mm; }
+.photos figcaption { font-size: 8pt; line-height: 1.25; color: #333; margin-top: 0.7mm; }
 .notes { list-style: none; margin-top: 2mm; display: flex; flex-direction: column; gap: 1.2mm; }
 .notes li { font-size: 9pt; line-height: 1.3; padding: 1mm 2mm 1mm 2.5mm; }
 .notes li b { margin-right: 1.5mm; }
@@ -153,6 +159,7 @@ body.compact .step .pic .mark.inpic { position: absolute; right: 1.2mm; top: 1.2
 body.compact .step h2 { font-size: 9.5pt; }
 body.compact .step .text { display: none; }
 body.compact .step.action .text { display: block; font-size: 8pt; }   /* a step without parts is its text */
+body.compact .step .link { font-size: 7.5pt; }
 body.compact .step .main { display: block; margin-top: 1.5mm; }
 body.compact .step .pic { width: 100%; height: auto; aspect-ratio: var(--pic-ar); }
 body.compact .side .lbl, body.compact .side .result { display: none; }
@@ -163,6 +170,10 @@ body.compact .side .row .qty { font-size: 9pt; }
 body.compact .side .row .nm small { display: none; }
 body.compact .side .tools { margin: 0; }
 body.compact .chips span { font-size: 7.5pt; padding: 0.1mm 1.4mm; }
+body.compact .photos { gap: 1.2mm 2mm; margin-top: 1.2mm; }
+body.compact .photos figure { max-width: 42mm; }
+body.compact .photos img { max-height: 30mm; }
+body.compact .photos figcaption { font-size: 7pt; }
 body.compact .notes { margin-top: 1.2mm; gap: 0.8mm; }
 body.compact .notes li { font-size: 7.5pt; padding: 0.6mm 1.5mm; }
 body.compact .notes .doubt b { font-size: 7pt; }

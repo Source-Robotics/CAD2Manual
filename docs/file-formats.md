@@ -16,6 +16,7 @@ work\turntable\
   plan_cache.json     geometry that was measured, reused while the model stays the same
   review\             questions.json (from the planner), answers.json, rules.json, remarks.json, model_fixes.json (from you),
                       put_aside.json (what an --update could not carry over, with the reasons)
+  pictures\           your own photos and drawings, when a rule shows some
   history\            earlier versions of steps.json, and as-planned.json, the last plan as the planner wrote it
   versions\           the whole manual before each new version of the CAD (new_manual.py --update), one folder per version
   update\             the new CAD while an --update waits for your answers, which are in match.json
@@ -24,7 +25,7 @@ work\turntable\
   out\                PDF and videos, if you put them there
 ```
 
-A reader needs `steps.json`, `model\model.glb` and `model\parts.json`; see
+A reader needs `steps.json`, `model\model.glb`, `model\parts.json` and `pictures\`, if there is one; see
 [Put a manual on a web site](pictures-video-pdf.md#put-a-manual-on-a-web-site).
 
 ## steps.json
@@ -65,6 +66,22 @@ page, the video, the PDF and the pictures.
 
 (Shortened: the real step has four screws and four washers.)
 
+**The manual itself**
+
+| Field | Meaning |
+|---|---|
+| `title` | only when you write it: the name of the manual. The page then opens with a cover, and the PDF and the video use the name on theirs. `--title` of a tool goes before it |
+| `logo` | only when you write it, and only with a `title`: a logo for the cover of the page, as `{ "file": "pictures/logo.svg", "text": "My company" }`. A PNG, JPG, WebP or SVG file; `text` says what it shows, for readers who cannot see it |
+
+The planner knows neither of the two. It keeps them when you plan again, except with `--fresh`.
+
+Two more come from your rules:
+
+| Field | Meaning |
+|---|---|
+| `cover` | `links` (each with `url` and `text`) and `tips` (sentences) for the first page and the help of the page |
+| `cables` | the cables that steps lay, each with `id`, `name`, `points` (CAD millimetres), `d` (thickness), `colour`, `on` (the unit it moves with) and, where it applies, `label`, `label at`, `continues`, `instead of`, `new part` and `held` |
+
 **Chapters**
 
 | Field | Meaning |
@@ -78,10 +95,15 @@ page, the video, the PDF and the pictures.
 
 | Field | Meaning |
 |---|---|
-| `parts` | what arrives. Each entry has `units` (ids from `parts.json`), `motion` (`slide` or `appear`), `from` (where the parts start, as an offset from their place in CAD millimetres) and `spin` (they turn like a screw). A step that lists parts an earlier chapter placed moves them as one piece. An empty list is an action |
+| `parts` | what arrives. Each entry has `units` (ids from `parts.json`), `motion` (`slide` or `appear`), `from` (where the parts start, as an offset from their place in CAD millimetres), `via` (only when the way in is not straight: the corners it goes round, as offsets like `from`, in the order they are passed), `with` (true: it comes in together with the entry before it, and both pass their corners at the same time) and `spin` (they turn like a screw). A step that lists parts an earlier chapter placed moves them as one piece. An empty list is an action |
 | `show` | chapters whose finished work is shown for this step only |
+| `places` | only for things that stand in a row: per chapter of `show` the `matrix` that moves its parts there (16 numbers, row by row, CAD millimetres) and the `box` they are in then |
+| `cables` | the ids of the cables that are laid in this step |
 | `camera` | `dir`: from the target to the camera, CAD axes. Optional: `fit` (unit ids to frame), `zoom`, `target`, `up` |
 | `tools` | `hex-2.5` is shown as "2.5 mm hex key", `ph-1` as "PH1 cross-head screwdriver", other texts as they are |
+| `notes` | `kind` is `info`, `note` or `warning`; `source` says who wrote it |
+| `pictures` | only when there are some: your own photos, each with `file` (`pictures/<name>.jpg`, from the folder of `steps.json`) and `text` |
+| `links` | only when there are some: web pages for this step, each with `url` (starts with `https://` or `http://`) and `text`, what opens. Without a `text` the address is shown |
 | `status` | `proposed` or `approved` |
 | `flags` | doubts. Those that start with `BLOCKED:`, `CANNOT REACH:`, `CLOSED IN:` or `NOT HELD:` are serious and shown to readers until the step is approved |
 | `why` | why the planner put the step here |

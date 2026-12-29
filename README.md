@@ -114,7 +114,10 @@ npm --prefix tools run browser
 ```powershell
 node tools\make_pdf.mjs --data work\turntable
 node tools\make_video.mjs --data work\turntable --out work\turntable\out\video
+node tools\make_web.mjs --data work\turntable --title "Turntable" --final
 ```
+
+The third command makes the folder for a web site, `work\turntable\out\web`.
 
 ![Three pages of the PDF: the cover, and four steps with their parts, tools and results](https://github.com/Source-Robotics/CAD2Manual/raw/main/.github/readme/pdf.png)
 

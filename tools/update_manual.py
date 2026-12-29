@@ -39,6 +39,7 @@ the reason, in <work>/review/put_aside.json.
   steps.json                approved steps, steps changed by hand and edited fields, see RE-PLANNING in plan_steps.py. An edit
                             of a step that gained or lost parts stays with it when at least half of the parts are the same
   the other files in review/ are copied, but not the pictures of the steps (capture.json, sheet_*.png)
+  pictures/                 your own photos and drawings are copied as they are
 The report is printed, and kept as update_report.json and logs/update.log.
 """
 import copy
@@ -62,7 +63,7 @@ import patch_model as pm
 import plan_steps as ps
 
 MOVED = ("extract", "model", "steps.json", "steps.json.bak", "plan_report.json", "plan_cache.json", "update_report.json",
-         "review", "history", "logs", "intake.json")                 # what makes a version; anything else in the folder stays
+         "review", "pictures", "history", "logs", "intake.json")     # what makes a version; anything else in the folder stays
 DERIVED = ("capture.json", "sheet_*.png")       # pictures of the old steps
 PLACE = 0.05            # mm: closer than this is the same place
 GONE = "the new CAD does not have the part any more"
@@ -505,6 +506,8 @@ class Fixes:
         elif done is not old and list(old.units) != list(done.units):
             raise Stop("the model carries corrections, but review/model_fixes.json holds none. Put the file back, or take them out: patch_model.py %s --undo" % work)
         for i, o in enumerate(self.did):
+            if self.list[i]["fix"] == "colour":                    # says nothing about which part it is or where it stands
+                continue
             for u in o.get("changed", []) + o.get("removed", []):
                 self.by[u].append(i)
             for u in o.get("added", []):
@@ -640,14 +643,18 @@ class Fixes:
         for i, fx in enumerate(self.list):
             name, o = "correction %d (%s)" % (i + 1, fx["fix"]), self.did[i]
             mine = o.get("added") or o.get("removed") or o["changed"]
-            fits = [u for u in mine if stays[u][0]]
-            for why, us in group((u for u in mine if not stays[u][0]), lambda u: stays[u][1]):
+            holds_on = stays if fx["fix"] != "colour" else {u: (u in m.to or u in named, GONE) for u in mine}
+            fits = [u for u in mine if holds_on[u][0]]
+            for why, us in group((u for u in mine if not holds_on[u][0]), lambda u: holds_on[u][1]):
                 rep.put_aside(name, "model_fixes.json", fx if not fits else dict(fx, units=us), "%s: %s" % (plenty(us), why), needed=why == GONE)
             if not fits:
                 continue
             try:
                 n = copy.deepcopy(fx)
-                if fx["fix"] in ("move", "remove"):
+                c = n.get("colour")
+                if isinstance(c, dict) and c.get("like") not in named and c.get("like") not in m.to:
+                    n["colour"] = o.get("colour") or colour_of(self.done if c["like"] in self.done.units else self.old, c["like"])      # as it looked in the manual
+                if fx["fix"] in ("move", "remove", "colour"):
                     n.pop("unit", None)
                     n["units"] = [tr(u, "the part") for u in fits]
                     n = dict({k: v for k, v in n.items() if k == "units"}, **{k: refs(v, k) for k, v in n.items() if k != "units"})
@@ -658,9 +665,6 @@ class Fixes:
                         n.pop("after")
                     elif "after" in n:
                         n["after"] = tr(n["after"], "")
-                    c = n.get("colour")
-                    if isinstance(c, dict) and c.get("like") not in named and c.get("like") not in m.to:
-                        n["colour"] = colour_of(self.old if c["like"] in self.old.units else self.done, c["like"])
                     keep = {k: n[k] for k in ("id", "after", "file", "mesh", "chapter", "folder", "group") if k in n}
                     n = {k: keep[k] if k in keep else refs(v, k) for k, v in n.items()}
                     if fx["fix"] == "replace":
@@ -872,7 +876,7 @@ def differ(a, b, path=""):
 
 
 # ====================================================================== rules, answers, remarks
-WORDS = ("title", "text", "note", "name", "condition")
+WORDS = ("title", "text", "warning", "note", "name", "condition")
 
 
 def rule_name(i, r):
@@ -936,6 +940,12 @@ def carry_rules(names, m, rules, frame, rep):
             n["units"] = now
             if r["units"] and not now and not r.get("holds"):
                 bad = "none of its parts is in the new CAD any more (%s)" % plenty(gone_all)
+        if r["rule"] == "step" and isinstance(r.get("held off"), dict) and isinstance(r["held off"].get("units"), list):
+            now = []
+            for x in r["held off"]["units"]:
+                got = names.ref(x) if isinstance(x, str) else None
+                now += [x] if got is None else [y for y in got[0] if y not in now]
+            n["held off"] = dict(r["held off"], units=now)
         if isinstance(r.get("group"), str):
             g = names.r0.group_of(r["group"])
             if g is not None:
@@ -956,8 +966,13 @@ def carry_rules(names, m, rules, frame, rep):
                         bad = "the chapters it names are not in the new CAD any more"
                     else:
                         n[k] = want[0] if k == "after" else want
-        if isinstance(r.get("from"), list) and not np.allclose(frame, np.eye(4)) and len(r["from"]) == 3:
-            n["from"] = [round(float(v), 6) for v in frame[:3, :3] @ np.array(r["from"], dtype=np.float64)]
+        for way in ("from", "view"):
+            if isinstance(r.get(way), list) and not np.allclose(frame, np.eye(4)) and len(r[way]) == 3:
+                n[way] = [round(float(v), 6) for v in frame[:3, :3] @ np.array(r[way], dtype=np.float64)]
+        if r["rule"] == "step" and ps.is_path(r.get("path")) and not np.allclose(frame, np.eye(4)):
+            n["path"] = [[round(float(v), 3) + 0.0 for v in frame[:3, :3] @ np.array(q, dtype=np.float64)] for q in r["path"]]
+        if r["rule"] == "step" and isinstance(r.get("held off"), dict) and ps.is_path([r["held off"].get("by")]) and not np.allclose(frame, np.eye(4)):
+            n["held off"] = dict(n["held off"], by=[round(float(v), 3) + 0.0 for v in frame[:3, :3] @ np.array(r["held off"]["by"], dtype=np.float64)])
         if bad:
             rep.put_aside(what, "rules.json", r, bad)
             continue
@@ -1050,6 +1065,8 @@ def carry_steps(names, m, doc, frame, whole):
             p["units"] = now
             if turned and isinstance(p.get("from"), list):
                 p["from"] = [round(float(x), 2) + 0.0 for x in r @ np.array(p["from"], dtype=np.float64)]
+                if p.get("via"):
+                    p["via"] = [[round(float(x), 2) + 0.0 for x in r @ np.array(q, dtype=np.float64)] for q in p["via"]]
         s["parts"] = [p for p in s.get("parts", []) if p["units"]]
         cam = s.get("camera")
         if isinstance(cam, dict):
@@ -1649,6 +1666,9 @@ def carried(args, work, name, stage, doc, doc0, asked):
     if os.path.isdir(os.path.join(work, "review")):
         shutil.copytree(os.path.join(work, "review"), review, ignore=lambda d, fs: [
             f for f in fs if any(fnmatch.fnmatch(f, p) for p in DERIVED)] if os.path.abspath(d) == os.path.abspath(os.path.join(work, "review")) else [])
+    remove(os.path.join(stage, ps.PICTURES))
+    if os.path.isdir(os.path.join(work, ps.PICTURES)):             # the owner's own pictures of the steps
+        shutil.copytree(os.path.join(work, ps.PICTURES), os.path.join(stage, ps.PICTURES))
     new_fixes, trial = fixes.carry(m, first, stage, stays, frame, rep) if fixes.list else ([], new)
     if fixes.list and new_fixes != fixes.list:
         write(os.path.join(stage, pm.FIXES_FILE), dict(fixes.doc, fixes=new_fixes))

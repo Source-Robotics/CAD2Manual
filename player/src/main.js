@@ -18,8 +18,8 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { Pipeline } from './gfx.js';
-import { loadModel, fetchJson } from './model.js';
-import { buildPlan, evaluate, makeState, fitBoxes, partsList, ease, seriousFlags, manualState, chapterNeeds, readingWords, optionalOf } from './plan.js';
+import { loadModel, fetchJson, addCables, growCable, drawCable, ROUND as ROUND_TUBE } from './model.js';
+import { buildPlan, evaluate, makeState, fitBoxes, partsList, ease, seriousFlags, manualState, chapterNeeds, readingWords, optionalOf, linksOf, alongWay, drawnAlong } from './plan.js';
 import { fitView, blendViews, applyView, setClip, viewOf, withCamera } from './view.js';
 import { Questions } from './questions.js';
 import { partName, kindName, toolName, subAssembly, stringifySteps, writerFor } from './names.js';
@@ -29,6 +29,7 @@ import { dragInContents, PartMenu, Remarks } from './quick.js';
 // Name and kind shown for a part: the steps file may carry a "names" table (file name -> { name, kind }) written by
 // whoever made the steps; without it both are derived from the CAD file name and the model's kind.
 function shownAs(file, kind) {
+  if (kind === 'cable') return { name: file, kind: '' };          // its name is the one the steps file gives it
   const table = app && app.plan && app.plan.doc && app.plan.doc.names;
   const hit = table && Object.prototype.hasOwnProperty.call(table, file) ? table[file] : null;
   return {
@@ -51,6 +52,7 @@ const STAGE_BG = 0xeef0f2;
 const GHOST = 0.2;              // opacity of the parts that are drawn see-through because they hide the step's parts
 const GHOST_BELOW = 0.2;        // see-through starts when less than this fraction of the step's parts can be seen
 const GHOST_UNTIL = 0.55;       // and peels layers away until this much is seen
+const CABLE_UNTIL = 0.8;        // a cable that a step lays is to be seen along this share of its way
 const GHOST_WAY_BELOW = 0.35;   // the same for a part on its way in: hidden when less than this fraction of it can be seen
 const GHOST_POSES = [4, 8];     // how often the way in is looked at: this many times per parts entry, at most this many per step
 const LOCATOR_BELOW = 0.002;    // arriving parts that cover less than this share of the picture get a ring round them
@@ -61,13 +63,14 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const app = {
   doc: null, plan: null, model: null, pipe: null, state: null,
   cur: 0, t: 1, playing: false, t0: 0,
-  userCam: false, from: null, glide: null, dirty: false, views: new Map(), ghosts: new Map(), locators: new Map(), probe: null, clipRadius: 1,
+  userCam: false, from: null, glide: null, dirty: false, views: new Map(), ghosts: new Map(), locators: new Map(), callouts: new Map(), probe: null, clipRadius: 1,
   canSave: false, baseMtime: null, thumbs: new Map(), write: stringifySteps,
+  picked: -1,                                      // the unit whose name was asked for by a click
   saved: null, savedText: '',                      // the document as it is on disk, as far as this page knows, and its text
   get changed() { return this.doc !== this.saved; },
   em: null, past: [], future: [], result: null,    // review mode: the model as edit.js wants it, undo and redo, what the last edit did
   menu: null, rk: null,                            // review mode: the menu of a part, the remarks
-  manual: null, card: null,
+  manual: null, card: null, gone: new Set(),        // gone: addresses of pictures that could not be loaded into the 3D area
   q: null, qFile: null, qReturn: null, canSaveAnswers: false,   // review mode: the questions for the owner and the answers file
 };
 const player = { ready: false, error: null };
@@ -189,10 +192,17 @@ function labelTexture(text, name = false) {
   return t;
 }
 
+/** A point of the world in the picture, in screen pixels. */
+function onScreen(p) {
+  vA.copy(p).project(camera);
+  return [(vA.x + 1) / 2 * app.pipe.cssW, (1 - vA.y) / 2 * app.pipe.cssH];
+}
+
 const capR = new THREE.Vector3(), capU = new THREE.Vector3(), capF = new THREE.Vector3(), capP = new THREE.Vector3();
 
 /**
- * Where the caption of a group of units goes (world space): under the middle of the group as the camera sees it.
+ * Where the caption of a group of units goes (world space): under the middle of the group as the camera sees it, or above it
+ * ("top"), and the frame round the group in the picture (screen pixels: left, top, right, bottom).
  * Measured on the corners of every mesh's own box at home, which is tight also for parts that sit at an angle.
  */
 function captionPoint(g) {
@@ -205,7 +215,9 @@ function captionPoint(g) {
         const bb = mesh.geometry.boundingBox;
         const chain = [];                                   // the meshes of a unit with several colours sit below its node
         for (let o = mesh; o && o !== u.node; o = o.parent) chain.push(o);
-        mA.copy(app.model.cadRoot.matrixWorld).multiply(u.home);
+        mA.copy(app.model.cadRoot.matrixWorld);
+        if (g.poses && g.poses.has(ui)) mA.multiply(mB.set(...g.poses.get(ui)));      // "places": the group stands on the bench for this step
+        mA.multiply(u.home);
         for (let k = chain.length - 1; k >= 0; k--) mA.multiply(chain[k].matrix);
         for (let c = 0; c < 8; c++) { vA.set(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z).applyMatrix4(mA); pts.push(vA.x, vA.y, vA.z); }
       }
@@ -213,18 +225,153 @@ function captionPoint(g) {
     g.corners = pts;
   }
   camera.matrixWorld.extractBasis(capR, capU, capF);
-  let r0 = Infinity, r1 = -Infinity, u0 = Infinity, f0 = Infinity, f1 = -Infinity;
+  let r0 = Infinity, r1 = -Infinity, u0 = Infinity, u1 = -Infinity, f0 = Infinity, f1 = -Infinity;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
   for (let k = 0; k < g.corners.length; k += 3) {
     capP.set(g.corners[k], g.corners[k + 1], g.corners[k + 2]);
     const r = capP.dot(capR), u = capP.dot(capU), f = capP.dot(capF);
-    if (r < r0) r0 = r; if (r > r1) r1 = r; if (u < u0) u0 = u; if (f < f0) f0 = f; if (f > f1) f1 = f;
+    if (r < r0) r0 = r; if (r > r1) r1 = r; if (u < u0) u0 = u; if (u > u1) u1 = u; if (f < f0) f0 = f; if (f > f1) f1 = f;
+    const p = onScreen(capP);
+    box[0] = Math.min(box[0], p[0]); box[1] = Math.min(box[1], p[1]); box[2] = Math.max(box[2], p[0]); box[3] = Math.max(box[3], p[1]);
   }
-  return new THREE.Vector3().addScaledVector(capR, (r0 + r1) / 2).addScaledVector(capU, u0).addScaledVector(capF, (f0 + f1) / 2);
+  const at = (u) => new THREE.Vector3().addScaledVector(capR, (r0 + r1) / 2).addScaledVector(capU, u).addScaledVector(capF, (f0 + f1) / 2);
+  return { below: at(u0), top: at(u1), box };
+}
+
+// Callouts: a name beside the picture with a line to the thing it names. Screws of different kinds in one step each get their
+// name (which hole takes the long one?), and so does every cable a step lays ("to J6").
+const MIXED = 8;                                     // up to this many screws of a step are named one by one, more in groups
+const CALL_GAP = 38;                                 // screen pixels between what is named and the names
+const callLine = new LineMaterial({ ...lineOpts, color: 0x3d4652, linewidth: 1.6 });
+const callHalo = new LineMaterial({ ...lineOpts, color: 0xffffff, linewidth: 4.4, opacity: 0.9 });
+const callRoot = new THREE.Group();                  // its children are in world space
+overlay.add(callRoot);
+let callLines = null;                                // { n, line, under }
+
+/** The end of a screw that a reader sees when it is in: the middle of its box on the side it comes from. */
+function headEnd(u, e) {
+  const last = e.via.length ? e.via[e.via.length - 1] : e.from, l = Math.hypot(...last);
+  if (!(l > 1e-6)) return u.centre;
+  const half = 0.5 * last.reduce((n, x, k) => n + Math.abs(x) * (u.box[1][k] - u.box[0][k]), 0) / l;
+  return u.centre.map((x, k) => x + last[k] / l * half);
+}
+
+/** What step i names by a callout: [{ text, unit, at, cable }], at: the point it points to (CAD mm); screws: the units that need no "4 x". */
+function calloutsOf(i) {
+  let c = app.callouts.get(i);
+  if (c) return c;
+  const s = app.plan.steps[i], U = app.model.units, list = [], kinds = new Map(), headOf = new Map();
+  for (const e of s.entries) for (const ui of e.units) if (!e.relisted && U[ui].kind === 'fastener') { const n = shownAs(U[ui].file, 'fastener').name; if (!kinds.has(n)) kinds.set(n, []); kinds.get(n).push(ui); headOf.set(ui, headEnd(U[ui], e)); }
+  const screws = new Set();
+  if (kinds.size > 1) {
+    const all = [...kinds.values()].flat();
+    for (const [name, units] of kinds) {
+      for (const ui of units) screws.add(ui);
+      if (all.length <= MIXED) for (const ui of units) list.push({ text: name, unit: ui, at: headOf.get(ui) });
+      else list.push({ text: (units.length > 1 ? units.length + ' \u00d7 ' : '') + name, unit: units[0], at: headOf.get(units[0]) });
+    }
+  }
+  const said = new Map();                            // the power cable and the CAN cable that go the same way share one name
+  for (const ui of s.laid) {
+    const { label, labelAt, points } = U[ui].cable;
+    if (!label) continue;
+    const at = alongWay(points, labelAt);
+    const have = said.get(label);
+    if (have) { have.sum.forEach((x, k) => { have.sum[k] = x + at[k]; }); have.n++; } else said.set(label, { sum: at, n: 1, unit: ui });
+  }
+  for (const [text, x] of said) list.push({ text, unit: x.unit, at: x.sum.map((v) => v / x.n), cable: true });
+  c = { list, screws };
+  app.callouts.set(i, c);
+  return c;
+}
+
+/** Where the two ends of a cable are drawn now (CAD mm). */
+function cableEnds(u) {
+  const p = u.tube.geo.attributes.position, first = (u.tube.rings + 1) * (ROUND_TUBE + 1), at = u.node.matrix.elements;
+  return [first, first + ROUND_TUBE + 2].map((k) => [p.getX(k) + at[12], p.getY(k) + at[13], p.getZ(k) + at[14]]);
+}
+
+/** The sprite number k of the labels, made when it is needed. */
+function labelSprite(k) {
+  if (labelSprites[k]) return labelSprites[k];
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, depthWrite: false, transparent: true, sizeAttenuation: false }));
+  sp.renderOrder = 6;
+  labelSprites.push(sp);
+  overlay.add(sp);
+  return sp;
+}
+
+/**
+ * Draws the callouts of the step from sprite number `used` on -> the next free number. The names stand in one column beside
+ * what they name, on the side with more room, in the order of the things from top to bottom, and never on each other.
+ * The column is laid out with the parts at their places, so that no name moves while they come in; the lines follow them.
+ */
+function updateCallouts(st, used, counts) {
+  const b = app.model.bounds, U = app.model.units, W = app.pipe.cssW, H = app.pipe.cssH;
+  const calls = calloutsOf(app.cur).list.filter((c) => st.visible[c.unit]);
+  if (callLines) callRoot.visible = false;
+  if (!calls.length || st.trailAlpha < 0.02) return used;
+  const world = (p, ui) => new THREE.Vector3(p[0] + st.offset[ui * 3], p[1] + st.offset[ui * 3 + 1], p[2] + st.offset[ui * 3 + 2]).applyMatrix4(b.toWorld);
+  const placed = calls.map((c) => {
+    const tex = labelTexture(c.text, true), home = new THREE.Vector3(...c.at).applyMatrix4(b.toWorld);
+    const [x, y] = onScreen(home);
+    const d = st.drawn[c.unit], by = d ? drawnAlong(U[c.unit].cable.labelAt, d.heldAtStart) : 0;
+    return { c, tex, w: tex.userData.w, x, y, from: world(d ? c.at.map((v, k) => v + d.by[k] * by) : c.at, c.unit) };
+  });
+  const lo = Math.min(...placed.map((p) => p.x)), hi = Math.max(...placed.map((p) => p.x)), wide = Math.max(...placed.map((p) => p.w));
+  const right = W - hi >= lo || W - hi - CALL_GAP - wide > 8;
+  let first = hi + CALL_GAP;                         // the column of names stands to the right of a quantity label that is in its way
+  for (const o of counts) if (o.far + 6 > first && o.x < first + wide) first = o.far + 6;
+  const edge = right ? Math.max(4, Math.min(first, W - wide - 4)) : Math.min(W - 4, Math.max(lo - CALL_GAP, wide + 4));     // the side of the names that looks to the parts
+  placed.sort((p, q) => p.y - q.y || p.x - q.x);
+  const step = LABEL_H + 5;
+  let last = -Infinity;
+  for (const p of placed) { p.ly = Math.max(p.y, last + step); last = p.ly; }
+  const over = placed.reduce((n, p) => n + p.ly - p.y, 0) / placed.length;      // back up by what they were pushed down on average
+  const top = placed[0].ly - over, foot = placed[placed.length - 1].ly - over;
+  const shift = over + Math.min(0, top - LABEL_H / 2 - 4) + Math.max(0, foot + LABEL_H / 2 + 4 - H);
+  const pts = [];
+  const sy = 2 * LABEL_H * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) / H;
+  for (const p of placed) {
+    p.ly -= shift;
+    const alpha = st.trailAlpha * (p.c.cable ? Math.min(1, Math.max(0, (st.grow[p.c.unit] - U[p.c.unit].cable.labelAt) / 0.15 + 1)) : 1);      // the name of a cable comes when the cable is there
+    vA.copy(p.from).project(camera);
+    const z = vA.z;
+    const spot = (x, y) => new THREE.Vector3(x / W * 2 - 1, 1 - y / H * 2, z).unproject(camera);
+    const sp = labelSprite(used++);
+    if (sp.material.map !== p.tex) { sp.material.map = p.tex; sp.material.needsUpdate = true; }
+    sp.material.opacity = alpha;
+    sp.position.copy(spot(edge, p.ly));
+    sp.scale.set(sy * p.w / LABEL_H, sy, 1);
+    sp.center.set(right ? 0 : 1, 0.5);
+    sp.visible = alpha > 0.02;
+    if (sp.visible) pts.push(...p.from.toArray(), ...sp.position.toArray());
+  }
+  if (!pts.length) return used;
+  const n = pts.length / 6;
+  if (!callLines || callLines.n !== n) {
+    if (callLines) { callRoot.clear(); callLines.line.geometry.dispose(); }
+    const geo = new LineSegmentsGeometry();
+    callLines = { n, under: new LineSegments2(geo, callHalo), line: new LineSegments2(geo, callLine) };
+    [callLines.under, callLines.line].forEach((o, k) => { o.frustumCulled = false; o.renderOrder = 4 + k * 0.5; callRoot.add(o); });
+  }
+  callLines.line.geometry.setPositions(pts);
+  callLine.opacity = st.trailAlpha;
+  callHalo.opacity = 0.9 * st.trailAlpha;
+  callRoot.visible = true;
+  return used;
+}
+
+/** Where a label is on the screen now: the middle and the width, in screen pixels. For the tests. */
+function labelBox(sp) {
+  const v = sp.position.clone().project(camera), w = sp.material.map.userData.w, h = LABEL_H;
+  return { x: Math.round((v.x + 1) / 2 * app.pipe.cssW + (0.5 - sp.center.x) * w), y: Math.round((1 - v.y) / 2 * app.pipe.cssH - (0.5 - sp.center.y) * h), w };
 }
 
 function updateLabels(st, rings) {
-  const groups = app.plan.steps[app.cur].labels;
-  const names = app.plan.steps[app.cur].names;
+  const named = calloutsOf(app.cur);
+  const groups = app.plan.steps[app.cur].labels.filter((g) => !named.screws.has(g.units[0]));
+  const names = app.plan.steps[app.cur].names, stacked = [];
   let used = 0;
   if ((groups.length || names.length) && st.trailAlpha >= 0.02) {
     const b = app.model.bounds;
@@ -232,37 +379,47 @@ function updateLabels(st, rings) {
     rightCad.setFromMatrixColumn(camera.matrixWorld, 0).applyMatrix3(b.rotInv).normalize();
     const sy = 2 * LABEL_H * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) / app.pipe.cssH;
     // "show" of a step: every chapter whose finished work the step shows is named, in a caption under it.
+    // Where another named group covers the place under it, the caption stands above its group, if that place is free.
     // Captions that would cover each other move down, the upper one first: every name stays readable.
     const placed = [];
     const caps = names.filter((g) => g.units.some((ui) => st.visible[ui])).map((g) => {
-      const at = captionPoint(g);
-      const tex = labelTexture(g.text, true);
-      vA.copy(at).project(camera);
-      return { at, tex, x: (vA.x + 1) / 2 * app.pipe.cssW, y: (1 - vA.y) / 2 * app.pipe.cssH + LABEL_GAP, w: tex.userData.w, h: tex.userData.h };
-    }).sort((p, q) => p.y - q.y || p.x - q.x);
+      const tex = labelTexture(g.text, true), { w, h } = tex.userData;
+      const poses = app.plan.steps[app.cur].poses;
+      if (poses) g.poses = poses.of;
+      return { ...captionPoint(g), tex, w, h };
+    });
+    for (const c of caps) {
+      const covered = (x, y) => caps.some((o) => o !== c && x > o.box[0] && x < o.box[2] && y > o.box[1] && y < o.box[3]);
+      const [x0, y0] = onScreen(c.below), [x1, y1] = onScreen(c.top), under = y0 + LABEL_GAP, over = y1 - LABEL_GAP - c.h;
+      c.up = over > 0 && covered(x0, under + c.h / 2) && !covered(x1, over + c.h / 2);
+      c.low = [x0, under];
+      c.at = c.up ? c.top : c.below;
+      c.x = c.up ? x1 : x0;
+      c.y = c.up ? over : under;
+    }
+    caps.sort((p, q) => p.up - q.up || p.y - q.y || p.x - q.x);      // those that stand above their group come last: they can still go below it
     for (const c of caps) {
       c.dy = 0;
       for (let moved = true; moved;) {
         moved = false;
-        for (const o of placed) if (Math.abs(c.x - o.x) < (c.w + o.w) / 2 + 2 && c.y + c.dy < o.y + o.dy + o.h + 2 && o.y + o.dy < c.y + c.dy + c.h + 2) { c.dy = o.y + o.dy + o.h + 2 - c.y; moved = true; }
+        for (const o of placed) if (Math.abs(c.x - o.x) < (c.w + o.w) / 2 + 2 && c.y + c.dy < o.y + o.dy + o.h + 1 && o.y + o.dy < c.y + c.dy + c.h + 1) {      // 1 here and 2 below: with the same number rounding could move a name for ever
+          if (c.up) Object.assign(c, { up: false, at: c.below, x: c.low[0], y: c.low[1], dy: 0 });      // pushed on above, it would stand at another group
+          else c.dy = o.y + o.dy + o.h + 2 - c.y;
+          moved = true;
+          break;
+        }
       }
       placed.push(c);
       const { at, tex } = c;
-      let sp = labelSprites[used];
-      if (!sp) {
-        sp = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, depthWrite: false, transparent: true, sizeAttenuation: false }));
-        sp.renderOrder = 6;
-        labelSprites.push(sp);
-        overlay.add(sp);
-      }
-      used++;
+      const sp = labelSprite(used++);
       if (sp.material.map !== tex) { sp.material.map = tex; sp.material.needsUpdate = true; }
       sp.material.opacity = st.trailAlpha;
       sp.position.copy(at);
       sp.scale.set(sy * tex.userData.w / tex.userData.h, sy, 1);
-      sp.center.set(0.5, 1 + (LABEL_GAP + c.dy) / tex.userData.h);
+      sp.center.set(0.5, c.up ? (c.dy - LABEL_GAP) / tex.userData.h : 1 + (LABEL_GAP + c.dy) / tex.userData.h);
       sp.visible = true;
     }
+    // where the quantity labels end up (stacked): bearings and the screw through them have one place, their labels stand below each other
     for (const g of groups) {
       if (!st.visible[g.units[0]]) continue;
       // the part that is furthest to the right in the picture carries the label, just beside it
@@ -271,24 +428,34 @@ function updateLabels(st, rings) {
       const u = U[at];
       const half = 0.5 * (Math.abs(rightCad.x) * (u.box[1][0] - u.box[0][0]) + Math.abs(rightCad.y) * (u.box[1][1] - u.box[0][1]) + Math.abs(rightCad.z) * (u.box[1][2] - u.box[0][2]));
       const ring = rings ? rings.find((r) => r.units.includes(at)) : null;      // a ringed part: the label stands outside its ring
-      let sp = labelSprites[used];
-      if (!sp) {
-        sp = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, depthWrite: false, transparent: true, sizeAttenuation: false }));
-        sp.renderOrder = 6;
-        labelSprites.push(sp);
-        overlay.add(sp);
-      }
-      used++;
+      const sp = labelSprite(used++);
       const tex = labelTexture(g.text);
       if (sp.material.map !== tex) { sp.material.map = tex; sp.material.needsUpdate = true; }
       sp.material.opacity = st.trailAlpha;
       if (ring) ringCentre(ring, st, sp.position).applyMatrix4(b.toWorld);
       else sp.position.set(u.centre[0] + st.offset[at * 3] + rightCad.x * half, u.centre[1] + st.offset[at * 3 + 1] + rightCad.y * half, u.centre[2] + st.offset[at * 3 + 2] + rightCad.z * half).applyMatrix4(b.toWorld);
       sp.scale.set(sy * tex.userData.w / tex.userData.h, sy, 1);
-      sp.center.set(-(ring ? ring.r * app.pipe.cssH + RING_BAND / 2 + 3 : LABEL_GAP) / tex.userData.w, 0.5);
+      const { w, h } = tex.userData, gap = ring ? ring.r * app.pipe.cssH + RING_BAND / 2 + 3 : LABEL_GAP;
+      // measured with the parts at their places, so that no label jumps while they move
+      if (ring) { vA.set(0, 0, 0); for (const ui of ring.units) { const c = U[ui].centre; vA.x += c[0]; vA.y += c[1]; vA.z += c[2]; } vA.multiplyScalar(1 / ring.units.length); }
+      else vA.set(u.centre[0] + rightCad.x * half, u.centre[1] + rightCad.y * half, u.centre[2] + rightCad.z * half);
+      vA.applyMatrix4(b.toWorld).project(camera);
+      const x = (vA.x + 1) / 2 * app.pipe.cssW + gap, y = (1 - vA.y) / 2 * app.pipe.cssH;
+      let dy = 0;
+      for (let moved = true; moved;) {
+        moved = false;
+        for (const o of stacked) if (x < o.x + o.w + 2 && o.x < x + w + 2 && Math.abs(y + dy - o.y) < h + 1) { dy = o.y + h + 2 - y; moved = true; }
+      }
+      // how far right it gets on the way in: the names of the screws stand clear of it all the time
+      const e = app.plan.steps[app.cur].entries.find((q) => q.from && q.units.includes(at));
+      let far = x + w;
+      if (e && !ring) for (const o of [...(e.via || []), e.from]) far = Math.max(far, onScreen(vA.set(u.centre[0] + rightCad.x * half + o[0], u.centre[1] + rightCad.y * half + o[1], u.centre[2] + rightCad.z * half + o[2]).applyMatrix4(b.toWorld))[0] + gap + w);
+      stacked.push({ x, y: y + dy, w, far });
+      sp.center.set(-gap / w, 0.5 + dy / h);
       sp.visible = true;
     }
   }
+  used = updateCallouts(st, used, stacked);
   for (let k = used; k < labelSprites.length; k++) labelSprites[k].visible = false;
 }
 
@@ -349,7 +516,9 @@ function locatorOf(i) {
   applyView(probeCam, stepView(i), b.centre, app.clipRadius);
   const W = 288, H = Math.max(2, Math.round(W / Math.max(0.2, camera.aspect)));
   const own = new Uint8Array(units.length + 1);
-  for (const ui of s.own) if (st.visible[ui]) own[ui + 1] = 1;
+  const solid = s.own.filter((ui) => !units[ui].cable);
+  if (!solid.length) return L;
+  for (const ui of solid) if (st.visible[ui]) own[ui + 1] = 1;
   for (const ui of s.home) units[ui].node.visible = false;
   const alone = app.pipe.idImage(app.model.scene, probeCam, W, H);
   for (const ui of s.home) units[ui].node.visible = true;
@@ -358,7 +527,7 @@ function locatorOf(i) {
   L.share = n / (W * H);
   if (!n || L.share >= LOCATOR_BELOW) return L;
   const R0 = 2 * LOCATOR_R;                           // in the picture's own measure: its height is 2
-  const rings = s.own.filter((ui) => st.visible[ui]).map((ui) => {
+  const rings = solid.filter((ui) => st.visible[ui]).map((ui) => {
     vA.fromArray(units[ui].centre).applyMatrix4(b.toWorld).project(probeCam);
     const p = { ui, x: vA.x * probeCam.aspect, y: vA.y };
     return { x: p.x, y: p.y, r: R0, pts: [p] };
@@ -415,15 +584,18 @@ function applyUnits(st) {
     const vis = st.visible[i] === 1;
     u.node.visible = vis;
     if (!vis) continue;
-    const mix = st.mix[i];
+    if (u.cable) { growCable(u, st.grow[i]); drawCable(u, st.drawn[i]); }
+    const mix = app.picked === i ? Math.max(st.mix[i], 0.45) : st.mix[i];
     if (u.mix !== mix) { for (const mesh of u.meshes) mesh.material.uniforms.uMix.value = mix; u.mix = mix; }
     const ox = st.offset[i * 3], oy = st.offset[i * 3 + 1], oz = st.offset[i * 3 + 2], spin = st.spin[i];
-    if (ox === 0 && oy === 0 && oz === 0 && spin === 0) {
+    const pose = st.pose[i];
+    if (ox === 0 && oy === 0 && oz === 0 && spin === 0 && !pose) {
       if (!u.atHome) { u.node.matrix.copy(u.home); u.node.matrixWorldNeedsUpdate = true; u.atHome = true; }
       continue;
     }
     u.atHome = false;
     mA.copy(u.home);
+    if (pose) mA.premultiply(mB.set(...pose));
     if (spin !== 0) {                                    // turn about the travel axis through the pivot
       const p = st.pivot[i];
       mA.premultiply(mB.makeTranslation(-p.point[0], -p.point[1], -p.point[2]));
@@ -490,7 +662,7 @@ function stepView(i) {
  * shows. gone: units that are see-through already and so cover nothing. Measured on a small id picture: the step's
  * parts alone, then with everything. Borrows the scene.
  */
-function hidersOf(i, t, groups, gone = [], below = GHOST_BELOW) {
+function hidersOf(i, t, groups, gone = [], below = GHOST_BELOW, until = GHOST_UNTIL) {
   const out = [];
   const s = app.plan.steps[i];
   const units = app.model.units;
@@ -524,7 +696,7 @@ function hidersOf(i, t, groups, gone = [], below = GHOST_BELOW) {
     const peel = new Set();
     groups.forEach((g, k) => {
       if (!open[k]) return;
-      if (seen[k] >= (round === 0 ? below : GHOST_UNTIL) * total[k]) { open[k] = false; return; }
+      if (seen[k] >= (round === 0 ? below : until) * total[k]) { open[k] = false; return; }
       for (const [id, c] of cover[k]) if (id > 0 && c >= 0.06 * total[k]) peel.add(id - 1);
     });
     if (!peel.size) break;
@@ -547,10 +719,13 @@ function ghostKeys(i) {
   const s = app.plan.steps[i];
   const T = s.timing;
   const key = (t, set) => { const list = [...new Set(set)].sort((a, b) => a - b); return { t, set: list, sig: list.join('.') }; };
-  const end = hidersOf(i, 1, [s.own]);
+  const cables = s.own.filter((ui) => app.model.units[ui].cable), solid = s.own.filter((ui) => !app.model.units[ui].cable);
+  const end = hidersOf(i, 1, solid.length ? [solid] : []);
+  if (s.laid.length) end.push(...hidersOf(i, 1, s.laid.map((ui) => [ui]), end, CABLE_UNTIL, CABLE_UNTIL));      // the way of a cable is what the step is about
+  else if (cables.length && !solid.length) end.push(...hidersOf(i, 1, [cables], end));
   keys = [key(0, [])];
-  const nE = s.entries.length;
-  const flying = (tm) => s.entries.filter((e, k) => e.motion === 'slide' && !e.fromStart && 1 - ease(tm * nE - k) > 0.004 && Math.hypot(e.from[0], e.from[1], e.from[2]) > 1e-6).map((e) => e.units);
+  const nE = s.turns;
+  const flying = (tm) => s.entries.filter((e) => e.motion === 'slide' && !e.fromStart && 1 - ease(tm * nE - e.turn) > 0.004 && Math.hypot(e.from[0], e.from[1], e.from[2]) > 1e-6).map((e) => e.units.filter((ui) => !app.model.units[ui].cable));
   if (s.home.length && flying(0).length) {
     const n = Math.min(GHOST_POSES[1], GHOST_POSES[0] * nE);
     for (let j = 0; j < n; j++) {
@@ -639,7 +814,8 @@ function go(i, animate = true) {
   const n = app.plan.steps.length;
   i = Math.min(n - 1, Math.max(0, i));
   if (app.menu) app.menu.close();
-  $('#chapterCard').hidden = true;                    // a chapter's opening card never outlives a change of step
+  if (!REVIEW && i !== app.cur) $('#panelScroll').scrollTop = 0;      // a reader starts at the title; a reviewer stays at the buttons
+  showCard(false);                                    // a chapter's opening card never outlives a change of step
   app.card = null;
   const still = !animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   app.from = viewOf(camera, controls ? controls.target : app.model.bounds.centre);   // glide from wherever the reader is looking
@@ -679,6 +855,7 @@ function thumbnail(key, unitIdx, size = 168, lines = 0, view = null) {
   for (const ui of unitIdx) {
     const u = model.units[ui];
     u.node.visible = true;
+    if (u.cable) { growCable(u, 1); drawCable(u, null); }
     u.node.matrix.copy(u.home); u.node.matrixWorldNeedsUpdate = true; u.atHome = true;
     for (const mesh of u.meshes) mesh.material.uniforms.uMix.value = 0;
     u.mix = 0;
@@ -770,6 +947,65 @@ function rowInfo(row, size = 168) {
   };
 }
 
+/** The owner's own pictures of a step (photos, drawings), from the folder beside the steps file: [{ file, text, url }].
+ * A name that leads out of that folder, to another place or another server, is no picture of the manual. */
+function picturesOf(src) {
+  return (Array.isArray(src.pictures) ? src.pictures : []).filter((p) => p && typeof p.file === 'string' && p.file.split('/').every((w) => w && w !== '.' && w !== '..'))
+    .map((p) => ({ file: p.file, text: String(p.text || ''), url: new URL(p.file.split('/').map(encodeURIComponent).join('/'), STEPS_ABS).href }));
+}
+
+function photoItem(p, k) {
+  const li = el('li');
+  const b = el('button');
+  b.type = 'button';
+  b.setAttribute('aria-label', 'Show larger: ' + (p.text || 'picture ' + (k + 1)));
+  const im = el('img');
+  im.alt = p.text;
+  im.addEventListener('error', () => { li.className = 'gone'; li.textContent = 'This picture is missing: ' + p.file; });
+  im.src = p.url;
+  b.append(im);
+  b.addEventListener('click', () => openPhoto(k, b));
+  li.append(b);
+  if (p.text) li.append(el('span', 'cap', p.text));
+  return li;
+}
+
+/** A picture over the whole page. k: its number in the step that is shown; from: what gets the focus back. */
+function openPhoto(k, from) {
+  const list = picturesOf(app.plan.steps[app.cur].src);
+  const p = list[(k + list.length) % list.length];
+  if (!p) return;
+  app.photo = { k: list.indexOf(p), from: from || (app.photo && app.photo.from) };
+  $('#pvImg').src = p.url;
+  $('#pvImg').alt = p.text || 'Picture ' + (app.photo.k + 1);
+  $('#pvText').textContent = p.text;
+  $('#pvPrev').hidden = $('#pvNext').hidden = list.length < 2;
+  if (!$('#photoView').hidden) return;
+  $('#photoView').hidden = false;
+  focusQuietly($('#pvClose'));
+}
+
+function closePhoto() {
+  if ($('#photoView').hidden) return;
+  $('#photoView').hidden = true;
+  const from = app.photo && app.photo.from;
+  app.photo = null;
+  if (from && from.isConnected) focusQuietly(from);
+}
+
+/** A step with nothing to show in 3D gets its first picture there, instead of an empty view -> the picture, or null. */
+function stagePhoto(i, photos) {
+  const s = app.plan.steps[i], box = $('#stagePhoto'), im = box.querySelector('img');
+  const p = s.home.length || s.own.length || s.shown.length || !photos.length || app.gone.has(photos[0].url) ? null : photos[0];
+  box.hidden = !p;
+  if (!p) return null;
+  if (im.src !== p.url) im.src = p.url;
+  im.alt = p.text;
+  box.querySelector('span').textContent = p.text;
+  box.setAttribute('aria-label', 'Show larger: ' + (p.text || 'picture 1'));
+  return p;
+}
+
 function showStep(i) {
   const { plan } = app;
   const n = plan.steps.length;
@@ -784,11 +1020,27 @@ function showStep(i) {
   setOptional($('#stepOpt'), chapterOptional(src.chapter));   // a step of an optional chapter says so, with the condition
   $('#title').textContent = src.title || '';
   $('#text').textContent = src.text || '';
+  $('#links').replaceChildren(...linksOf(src).map((x) => {
+    const li = el('li'), a = el('a', null, x.text);
+    a.href = x.url;
+    a.title = x.address;
+    a.target = '_blank';                               // the manual stays open at this step
+    a.rel = 'noopener';
+    li.append(a);
+    return li;
+  }));
   $('#doubts').replaceChildren(...(approved ? [] : seriousFlags(src)).map((d) => {
     const li = el('li');
     li.append(el('b', null, 'Open doubt: ' + d.label), document.createTextNode(d.text.charAt(0).toUpperCase() + d.text.slice(1)));
     return li;
   }));
+
+  const photos = picturesOf(src), big = stagePhoto(i, photos), key = JSON.stringify([src.id, photos, !!big]);
+  if ($('#photos').dataset.of !== key) {               // an edit of the step does not load them again
+    closePhoto();
+    $('#photos').replaceChildren(...photos.map(photoItem).slice(big ? 1 : 0));
+    $('#photos').dataset.of = key;
+  }
 
   $('#parts').replaceChildren(...partsList(plan, i).map(REVIEW ? menuRow : partRow));
 
@@ -824,12 +1076,49 @@ function showStep(i) {
   });
   canvas.setAttribute('aria-label', `3D view of step ${i + 1}: ${src.title || ''}`);
   $('#live').textContent = `Step ${i + 1} of ${n}: ${src.title || ''}. ${src.text || ''}`;
-  $('#pickInfo').hidden = true;
+  unpick();
+  showHint(i);
   if (!CAPTURE && src.id) {
     const hash = '#step=' + encodeURIComponent(src.id);
     if (location.hash !== hash) history.replaceState(null, '', hash);
   }
   if (REVIEW) showReview(i);
+}
+
+/** A click on a part: its name stands beside the place that was clicked, and the part is tinted until something else is done. */
+function pick(ui, x, y) {
+  const u = app.model.units[ui], given = shownAs(u.file, u.kind), info = $('#pickInfo');
+  const count = u.kind === 'fastener' || u.cable ? '' : placedIn(ui);
+  info.replaceChildren(el('strong', null, given.name), ...[given.kind, count].filter(Boolean).map((t) => el('small', null, t)));
+  info.hidden = false;
+  const W = stage.clientWidth, H = stage.clientHeight, w = info.offsetWidth, h = info.offsetHeight;
+  info.style.left = Math.max(8, Math.min(x + 14, W - w - 8)) + 'px';
+  info.style.top = Math.max(8, y - h - 14 < 8 ? y + 18 : y - h - 14) + 'px';
+  app.picked = ui;
+  app.dirty = true;
+  if (!app.hinted) { app.hinted = true; remember('named', '1'); }
+  $('#hint').hidden = true;
+}
+
+function unpick() {
+  $('#pickInfo').hidden = true;
+  if (app.picked >= 0) { app.picked = -1; app.dirty = true; }
+}
+
+/** "goes on in step 12", for a part that is there since another step than the one on screen. */
+function placedIn(ui) {
+  const at = app.plan.firstStep[ui];
+  return at < 0 || at === app.cur ? '' : `goes on in step ${at + 1}`;
+}
+
+/** The first steps tell a reader that the parts have names, until one was clicked. */
+const HINT_STEPS = 3;
+function showHint(i) {
+  if (CAPTURE || REVIEW) return;
+  if (app.hinted === undefined) { app.hinted = remember('named') === '1'; app.hintFor = new Set(); }
+  const s = app.plan.steps[i];
+  if (!app.hinted && s.home.length + s.own.length) app.hintFor.add(i);
+  $('#hint').hidden = app.hinted || !(s.home.length + s.own.length) || app.hintFor.size > HINT_STEPS;
 }
 
 /** The line for the whole manual. Shown while any step is still only proposed. */
@@ -858,6 +1147,12 @@ function buildToc() {
   line.hidden = ms.proposed === 0;
   line.replaceChildren(el('b', null, 'Proposal'), el('span', 'long', manualLine(ms)), el('span', 'short', `${ms.proposed} proposed, ${ms.approved} approved, ${ms.doubts || 'no'} open doubts`));
   if (ms.proposed > 0) toc.append(el('p', 'tocState', `Proposal, not checked yet: ${manualLine(ms)}.`));
+  if (CARDS && manualTitle()) {
+    const b = el('button', 'tocNeed', 'All parts and tools');
+    b.type = 'button';
+    b.addEventListener('click', () => { leaveDrawer(); showCover(false); });
+    toc.append(b);
+  }
   if (REVIEW) { toc.classList.add('edit'); toc.append(el('p', 'tocHint', 'Drag a step or a chapter to another place.')); }
   let ol = null, last = null;
   app.plan.steps.forEach((s, i) => {
@@ -868,7 +1163,11 @@ function buildToc() {
       const hb = el('button', null, chapterTitle(chapter));
       hb.type = 'button';
       hb.title = 'What this chapter needs';
-      hb.addEventListener('click', () => { leaveDrawer(); showChapterCard(chapter); });
+      hb.addEventListener('click', () => {
+        const up = !!app.card && app.card.auto && app.card.chapter === chapter;      // its card is up already, the step waits behind it
+        leaveDrawer();
+        if (!up) showChapterCard(chapter);
+      });
       const cond = chapterOptional(chapter);
       if (cond !== null) { hb.append(el('span', 'opt', 'optional')); h.dataset.optional = '1'; }
       h.append(hb);
@@ -922,6 +1221,7 @@ function openDrawer(on, focus = true) {
   $('#app').classList.toggle('docked', on && beside());
   $('#drawer').hidden = !on;
   $('#scrim').hidden = !on || beside();
+  for (const s of ['#bar', '#manualState', '#stage', '#panel']) $(s).inert = on && !beside();      // Tab stays out of what lies under the grey
   $('#menuBtn').setAttribute('aria-expanded', String(on));
   if (REVIEW) remember('contents', on && beside() ? 'open' : null);
   if (on) {
@@ -944,12 +1244,23 @@ function remember(name, value) {
 }
 
 // ------------------------------------------------------------------ chapter card: what a chapter needs, before its first step
+/** Put the card over the 3D view, from its top, or take it away. Under it nothing can be reached with Tab. */
+function showCard(on) {
+  $('#chapterCard').hidden = !on;
+  for (const s of ['#gl', '#stageLeft', '#stageBtns']) $(s).inert = on;
+  if (on) $('#ccBox').scrollTop = $('#ccCols').scrollTop = 0;      // only what is shown can be scrolled
+}
+
 function showChapterCard(chapterId) {
   const need = chapterNeeds(app.plan, chapterId);
   if (need.first < 0) return;
   const chapters = [...new Set(app.plan.steps.map((s) => s.src.chapter))];
   const cond = chapterOptional(chapterId);
   $('#ccKicker').textContent = `Chapter ${chapters.indexOf(chapterId) + 1} of ${chapters.length} \u00b7 ${need.steps} step${need.steps === 1 ? '' : 's'}${cond !== null ? ' \u00b7 optional' : ''}`;
+  $('#ccBox').classList.remove('cover', 'help');
+  $('#ccLogo').hidden = true;
+  cardHelp(false);
+  $('#ccGo').textContent = 'Start this chapter';
   $('#ccTitle').textContent = chapterTitle(chapterId);
   setOptional($('#ccOptional'), cond);
   // the finished chapter: what is on the bench or on the machine after its last step
@@ -958,22 +1269,112 @@ function showChapterCard(chapterId) {
   $('#ccPic').hidden = !pic;
   if (pic) $('#ccPic').src = pic; else $('#ccPic').removeAttribute('src');
   $('#ccPic').alt = `The finished chapter "${chapterTitle(chapterId)}"`;
+  cardNeeds(need);
+  app.card = { chapter: chapterId, first: need.first };
+  showCard(true);
+  focusQuietly($('#ccGo'));
+}
+
+/** The links of the project and how the manual is used: on the cover, and on the card behind the button "?". */
+const TOUCH = window.matchMedia('(pointer: coarse)').matches;
+function cardHelp(on) {
+  const cover = (app.doc && app.doc.cover) || {}, links = on ? linksOf(cover) : [];
+  $('#ccLinksBox').hidden = !links.length;
+  $('#ccLinks').replaceChildren(...links.map((x) => {
+    const li = el('li'), a = el('a', null, x.text);
+    a.href = x.url; a.title = x.address; a.target = '_blank'; a.rel = 'noopener';
+    li.append(a);
+    return li;
+  }));
+  $('#ccTipsBox').hidden = !on;
+  if (!on) return;
+  const own = (Array.isArray(cover.tips) ? cover.tips : []).filter((t) => typeof t === 'string' && t.trim());
+  $('#ccTips').replaceChildren(...[
+    `${TOUCH ? 'Tap' : 'Click'} any part in the 3D picture to see its name and the step it goes on in.`,
+    TOUCH ? 'Turn the picture with one finger; zoom and move it with two.' : 'Drag to turn the picture, scroll to zoom, drag with the right button to move it.',
+    'Orange parts are new in this step.',
+    ...own,
+    ...(app.doc.steps.some((s) => (s.pictures || []).length) ? [`${TOUCH ? 'Tap' : 'Click'} a photo to make it larger.`] : []),
+    TOUCH ? 'Replay plays the step again. The button at the top left opens the contents.' : 'Arrow keys: next step and back. Space: play the step again. M: contents.',
+    'Every step has its own address: copy it to come back to the step, or to ask somebody about it.',
+  ].map((t) => el('li', null, t)));
+}
+
+/** The tips and the links once more, from any step. */
+function showHelp() {
+  if (!$('#chapterCard').hidden) return;
+  $('#ccBox').classList.remove('cover');
+  $('#ccBox').classList.add('help');
+  $('#ccLogo').hidden = $('#ccPic').hidden = true;
+  $('#ccKicker').textContent = manualTitle() || 'Assembly manual';
+  $('#ccTitle').textContent = 'How to use this manual';
+  setOptional($('#ccOptional'), null);
+  cardNeeds({ rows: [], tools: [] });
+  cardHelp(true);
+  $('#ccCols').hidden = false;
+  $('#ccGo').textContent = 'Back to the steps';
+  app.card = { cover: true, help: true, chapter: '', first: app.cur, auto: false };
+  showCard(true);
+  focusQuietly($('#ccGo'));
+}
+
+/** The parts and tools on a card. */
+function cardNeeds(need) {
   $('#ccPartsBox').hidden = need.rows.length === 0;     // a chapter of actions only (calibrate, check) needs no parts
   $('#ccCols').hidden = need.rows.length === 0 && need.tools.length === 0;
   $('#ccParts').replaceChildren(...need.rows.map(partRow));
   $('#ccToolsBox').hidden = need.tools.length === 0;
   $('#ccTools').replaceChildren(...need.tools.map((t) => el('span', null, toolName(t))));
-  app.card = { chapter: chapterId, first: need.first };
-  $('#chapterCard').hidden = false;
+}
+
+/** The name of the manual, when its steps file has one ("title"). A manual with a name opens with a cover. */
+const manualTitle = () => (app.doc && typeof app.doc.title === 'string' ? app.doc.title.trim() : '');
+
+/** The cover: what is built, and every part and tool it takes. auto: the manual was opened just now, "Start" goes on to the first chapter. */
+function showCover(auto) {
+  const need = chapterNeeds(app.plan);
+  const chapters = new Set(app.plan.steps.map((s) => s.src.chapter)).size;
+  need.rows = [...need.rows.filter((r) => !HARDWARE.has(r.kind)), ...need.rows.filter((r) => HARDWARE.has(r.kind))];      // screws and inserts last
+  $('#ccBox').classList.remove('help');
+  $('#ccBox').classList.add('cover');
+  const logo = picturesOf({ pictures: [app.doc.logo] })[0];
+  $('#ccLogo').hidden = !logo;
+  if (logo) { $('#ccLogo').alt = logo.text; $('#ccLogo').src = logo.url; }
+  $('#ccKicker').textContent = `Assembly manual \u00b7 ${need.steps} step${need.steps === 1 ? '' : 's'} \u00b7 ${chapters} chapter${chapters === 1 ? '' : 's'}`;
+  $('#ccTitle').textContent = manualTitle();
+  setOptional($('#ccOptional'), null);
+  const pic = thumbnail('cover', app.model.units.filter((u) => app.plan.firstStep[u.index] >= 0 && !app.plan.replaced.has(u.index)).map((u) => u.index), 760, 2.2);
+  $('#ccPic').hidden = !pic;
+  if (pic) $('#ccPic').src = pic; else $('#ccPic').removeAttribute('src');
+  $('#ccPic').alt = `${manualTitle()}, finished`;
+  cardNeeds(need);
+  cardHelp(true);
+  $('#ccCols').hidden = false;
+  need.rows.forEach((r, k) => {                         // the parts of an optional chapter are not for everybody: say so, as the PDF does
+    const n = r.units.filter((ui) => chapterOptional(app.plan.steps[app.plan.firstStep[ui]].src.chapter) !== null).length;
+    if (!n) return;
+    const nm = $('#ccParts').children[k].querySelector('.nm'), kd = nm.querySelector('.kd'), text = n === r.units.length ? 'optional' : `${n} of them optional`;
+    if (kd) kd.append(' \u00b7 ' + text); else nm.append(el('span', 'kd', text));
+  });
+  $('#ccGo').textContent = auto ? 'Start' : 'Back to the steps';
+  if (auto) { app.playing = false; app.t = 0; app.dirty = true; }        // step 1 waits behind it, as behind the card of a chapter
+  app.card = { cover: true, chapter: '', first: 0, auto };
+  if (auto) history.replaceState(null, '', location.href.split('#')[0]);      // the address of the cover names no step: it opens with the cover again
+  showCard(true);
   focusQuietly($('#ccGo'));
 }
 
+/** The step waits at its start for the opening card of its chapter: another card may lie on that one, opened from the contents. */
+const held = () => CARDS && !app.playing && app.t === 0;
+
 function closeChapterCard(start) {
   if ($('#chapterCard').hidden) return;
-  $('#chapterCard').hidden = true;
+  showCard(false);
   const c = app.card;
   app.card = null;
-  if (start && c) go(c.first);
+  if (start && c && c.cover && c.auto) { go(0); holdForCard(app.plan.steps[0].src.chapter); }
+  else if (start && c && !c.cover) go(c.first);
+  else if (held()) holdForCard(app.plan.steps[app.cur].src.chapter);      // opened from the contents it only closes, and the card it lay on comes back
 }
 
 /** Leave the reader's own orbit and glide back to the step's view. */
@@ -994,13 +1395,18 @@ function stepFromHash() {
 
 /** Next step. A reader who enters a new chapter this way first gets its opening card. */
 function nextStep() {
-  if (app.card && app.card.auto) { closeChapterCard(true); return; }      // "Next" on an opening card starts its chapter
+  if (app.card && (app.card.auto || held())) { closeChapterCard(!!app.card.auto); return; }      // "Next" on an opening card starts its chapter
   const i = app.cur + 1;
   if (i >= app.plan.steps.length) return;
   const chapter = app.plan.steps[i].src.chapter;
   if (!CARDS || chapter === app.plan.steps[app.cur].src.chapter) { go(i); return; }
   go(i);
   holdForCard(chapter);
+}
+
+/** What a reader sees first: the cover, or the card of the first chapter when the manual has no name. */
+function opening() {
+  if (manualTitle()) showCover(true); else holdForCard(app.plan.steps[0].src.chapter);
 }
 
 /** The step waits at its start behind the opening card of its chapter. */
@@ -1026,8 +1432,20 @@ function wireUi() {
   $('#scrim').addEventListener('click', () => openDrawer(false));
   $('#resetView').addEventListener('click', resetView);
   $('#manualState').addEventListener('click', () => openDrawer(true));
-  $('#homeBtn').addEventListener('click', () => { go(0); if (CARDS) holdForCard(app.plan.steps[0].src.chapter); });
+  $('#helpBtn').addEventListener('click', showHelp);
+  $('#hint').textContent = `${TOUCH ? 'Tap' : 'Click'} a part to see its name`;
+  $('#homeBtn').addEventListener('click', () => { go(0); if (CARDS) opening(); });
   $('#ccGo').addEventListener('click', () => closeChapterCard(true));
+  $('#pvClose').addEventListener('click', closePhoto);
+  $('#stagePhoto').addEventListener('click', (e) => openPhoto(0, e.currentTarget));
+  $('#stagePhoto img').addEventListener('error', (e) => {        // missing: the panel says so, and the view is the empty one
+    if ($('#stagePhoto').hidden) return;
+    app.gone.add(e.currentTarget.src);
+    showStep(app.cur);
+  });
+  $('#pvPrev').addEventListener('click', () => openPhoto(app.photo.k - 1));
+  $('#pvNext').addEventListener('click', () => openPhoto(app.photo.k + 1));
+  $('#photoView').addEventListener('click', (e) => { if (!e.target.closest('button, img')) closePhoto(); });
   $('#chapterCard').addEventListener('click', (e) => { if (e.target === e.currentTarget && app.card) closeChapterCard(!!app.card.auto); });
   const fs = $('#fsBtn');
   if (document.fullscreenEnabled) {
@@ -1039,8 +1457,19 @@ function wireUi() {
       fs.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
     });
   }
-  window.addEventListener('hashchange', () => { const i = stepFromHash(); if (i >= 0 && i !== app.cur) { closeChapterCard(false); go(i); } });
+  window.addEventListener('hashchange', () => { const i = stepFromHash(); if (i >= 0 && (i !== app.cur || app.card)) go(i); });
   window.addEventListener('keydown', (e) => {
+    if (!$('#photoView').hidden) {                       // a picture covers the page: Escape closes it, the arrows show the others of the step
+      const turn = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
+      if (e.key === 'Escape') closePhoto();
+      else if (turn) openPhoto(app.photo.k + turn);
+      else if (e.key === 'Tab') {                        // the focus stays on its buttons
+        const bs = [...document.querySelectorAll('#photoView button:not([hidden])')];
+        bs[(bs.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
+      } else return;
+      e.preventDefault();
+      return;
+    }
     if (app.menu && app.menu.open && e.key === 'Escape') { app.menu.close(); e.preventDefault(); return; }
     if (!$('#qView').hidden) {                           // the Questions view covers the steps: only Escape, and Ctrl+S, mean something
       if (e.key === 'Escape') { closeQ(); e.preventDefault(); }
@@ -1056,11 +1485,13 @@ function wireUi() {
       return;
     }
     if (e.altKey) return;
-    const onButton = e.target.tagName === 'BUTTON';
+    if (e.key === 'Escape' && !$('#drawer').hidden && !beside()) { openDrawer(false); e.preventDefault(); return; }      // the contents lie over everything, a card too
+    const onButton = ['BUTTON', 'A'].includes(e.target.tagName);
     if (!$('#chapterCard').hidden) {                     // the opening card of a chapter: Enter, Space, Escape or Next start the chapter
       if (e.key === 'Escape') { closeChapterCard(!!app.card.auto); e.preventDefault(); }       // a card opened from the contents just closes
       else if (e.key === 'ArrowRight' || e.key === 'PageDown' || (!onButton && (e.key === 'Enter' || e.key === ' '))) { closeChapterCard(true); e.preventDefault(); }
-      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { const first = app.card.first; closeChapterCard(false); go(Math.max(0, first - 1)); e.preventDefault(); }
+      else if ((e.key === 'ArrowLeft' || e.key === 'PageUp') && app.card.cover) { if (!app.card.auto) closeChapterCard(false); e.preventDefault(); }      // nothing comes before the cover
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { go(Math.max(0, app.card.first - 1)); e.preventDefault(); }
       return;
     }
     switch (e.key) {
@@ -1070,10 +1501,10 @@ function wireUi() {
       case 'End': go(app.plan.steps.length - 1); break;
       case ' ': if (onButton) return; go(app.cur); break;
       case 'r': case 'R': go(app.cur); break;
+      case '?': case 'h': case 'H': showHelp(); break;
       case 'm': case 'M': openDrawer($('#drawer').hidden); break;
       case 'f': case 'F': if (document.fullscreenEnabled) toggleFullscreen(); break;
       case '0': resetView(); break;
-      case 'Escape': if (!$('#drawer').hidden && !beside()) openDrawer(false); else return; break;
       default: return;
     }
     e.preventDefault();
@@ -1087,13 +1518,10 @@ function wireUi() {
     const r = canvas.getBoundingClientRect();
     if (app.dirty) { app.dirty = false; update(); }
     const ui = app.pipe.pick(e.clientX - r.left, e.clientY - r.top);
-    const info = $('#pickInfo');
-    if (ui < 0 || !app.model.units[ui]) { info.hidden = true; return; }
-    if (app.menu) { app.menu.about({ unit: ui, at: { x: e.clientX, y: e.clientY } }); return; }
+    if (ui < 0 || !app.model.units[ui]) { unpick(); return; }
+    if (app.menu && !app.model.units[ui].cable) { app.menu.about({ unit: ui, at: { x: e.clientX, y: e.clientY } }); return; }
     const u = app.model.units[ui];
-    const given = shownAs(u.file, u.kind);
-    info.replaceChildren(el('strong', null, given.name), document.createTextNode(' '), el('small', null, [given.kind, u.id].filter(Boolean).join(' \u00b7 ')));
-    info.hidden = false;
+    pick(ui, e.clientX - r.left, e.clientY - r.top);
   });
   window.addEventListener('beforeunload', (e) => { if (app.changed || (app.q && app.q.changed)) { e.preventDefault(); e.returnValue = ''; } });
 }
@@ -1184,7 +1612,7 @@ function showReview(i, force = false) {
 /** Index the steps file again after it changed. keep: the step to stay on, { id, units }. -> its index */
 function replan(keep) {
   app.plan = buildPlan(app.doc, app.model.units, app.model.parts.mates || []);
-  app.views.clear(); app.ghosts.clear(); app.locators.clear();
+  app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.callouts.clear();
   for (const k of [...app.thumbs.keys()]) if (k.startsWith('chapter:') || k.startsWith('picture:')) app.thumbs.delete(k);
   setReach();
   app.cur = sameStep(keep.id, keep.units);
@@ -1568,6 +1996,7 @@ async function stepsChanged() {
   if (f.text === app.savedText) { app.baseMtime = f.mtime; return; }          // written again, but the same
   if (app.changed) { ask(); return; }
   if (app.asking) { app.asking = false; hideNotice(); }
+  if (JSON.stringify(f.json.cables || []) !== JSON.stringify(app.doc.cables || [])) { loadAgain('The cables were changed.'); return; }      // they are drawn when the page loads
   takeFile(f);
 }
 
@@ -1928,7 +2357,7 @@ function wireReview() {
 /** The camera sees far enough for every part at its start offset. */
 function setReach() {
   let reach = 0;
-  for (const s of app.plan.steps) for (const e of s.entries) reach = Math.max(reach, Math.hypot(e.from[0], e.from[1], e.from[2]));
+  for (const s of app.plan.steps) for (const e of s.entries) for (const q of [e.from, ...e.via]) reach = Math.max(reach, Math.hypot(q[0], q[1], q[2]));
   app.clipRadius = (app.model.bounds.radius + reach * app.model.bounds.scale) * 1.05;
 }
 
@@ -1947,6 +2376,11 @@ async function start() {
   const doc = stepsRes.json;
   if (!doc || !Array.isArray(doc.steps) || !doc.steps.length) throw new Error('the steps file has no steps');
   app.doc = app.saved = doc;
+  if (manualTitle()) {
+    document.title = `${manualTitle()} \u00b7 assembly manual`;
+    $('#docName').textContent = manualTitle();
+    $('#docName').hidden = false;
+  }
   app.savedText = stepsRes.text;
   app.write = writerFor(stepsRes.text, doc);
   app.baseMtime = stepsRes.mtime;
@@ -1958,6 +2392,7 @@ async function start() {
   const pipe = new Pipeline(canvas, { capture: CAPTURE, pixelRatio: pr, ss, accent: ACCENT, bg: STAGE_BG });
   app.pipe = pipe;
   const model = await loadModel(glbUrl.href, partsUrl.href, pipe.accent, (f) => { $('#loadingFill').style.width = Math.round(f * 100) + '%'; });
+  addCables(model, doc, pipe.accent);
   app.model = model;
   app.state = makeState(model.units.length);
   app.plan = buildPlan(doc, model.units, model.parts.mates || []);
@@ -1974,7 +2409,7 @@ async function start() {
     if (w < 2 || h < 2) return;
     pipe.setSize(w, h);
     camera.aspect = w / h;
-    app.views.clear(); app.ghosts.clear(); app.locators.clear();
+    app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.callouts.clear();
     if (CAPTURE) { if (player.ready) update(); } else app.dirty = true;
   };
   size();
@@ -1988,7 +2423,7 @@ async function start() {
     controls.minPolarAngle = 0.002;                      // never exactly straight down or up: there the direction no longer says which way the
     controls.maxPolarAngle = Math.PI - 0.002;            // picture is turned, and "Use this view" would store another picture than the one on screen
     controls.maxDistance = model.bounds.radius * 12;
-    controls.addEventListener('start', () => { app.userCam = true; $('#resetView').hidden = false; });
+    controls.addEventListener('start', () => { app.userCam = true; $('#resetView').hidden = false; unpick(); });
     controls.addEventListener('change', () => { app.dirty = true; });
   }
 
@@ -2003,6 +2438,7 @@ async function start() {
     }
     buildToc();
     wireUi();
+    $('#nav').inert = $('#menuBtn').inert = false;        // until now they did nothing
     if (REVIEW) wireReview();
   }
 
@@ -2019,7 +2455,7 @@ async function start() {
   } else {
     go(first);
     app.from = stepView(first);                          // no camera travel on the first picture
-    if (CARDS && hashStep < 0) holdForCard(app.plan.steps[first].src.chapter);   // opened without a step: the first chapter's card is the cover
+    if (CARDS && hashStep < 0) opening();                // opened without a step
     requestAnimationFrame(frame);
   }
   $('#loading').hidden = true;
@@ -2041,7 +2477,8 @@ async function start() {
       if (app.dirty) { app.dirty = false; update(); }       // thumbnails borrowed the scene
       let visible = 0;
       for (const u of model.units) if (u.node.visible) visible++;
-      return { frame: pipe.frames, step: app.plan.steps[i].src.id, t: app.t, visible, moving: app.state.moving, trails: app.state.trails.length, ghosts: seeThrough(i, app.t).map((ui) => model.units[ui].id), rings: locatorOf(i).rings.length, share: locatorOf(i).share };
+      return { frame: pipe.frames, step: app.plan.steps[i].src.id, t: app.t, visible, moving: app.state.moving, trails: app.state.trails.length, ghosts: seeThrough(i, app.t).map((ui) => model.units[ui].id), rings: locatorOf(i).rings.length, share: locatorOf(i).share,
+        named: calloutsOf(i).list.map((c) => c.text), labels: labelSprites.filter((x) => x.visible && x.material.opacity > 0.02).map(labelBox), cables: model.units.filter((u) => u.cable && u.node.visible).map((u) => ({ id: u.id, shown: u.grown, ends: cableEnds(u) })) };
     },
     steps: () => app.plan.steps.map((s, i) => ({ index: i, id: s.src.id, chapter: s.src.chapter, chapterTitle: chapterTitle(s.src.chapter), title: s.src.title || '', status: s.src.status || 'proposed', flags: (s.src.flags || []).length, serious: seriousFlags(s.src).length, units: s.own.length, shows: s.names.map((g) => g.text), optional: chapterOptional(s.src.chapter) !== null, words: readingWords(s.src), ...s.timing })),
     problems: () => app.plan.problems,
@@ -2071,7 +2508,7 @@ async function start() {
     },
     /**
      * What the reader view shows for step i (index or id), as data, for tools that lay a step out themselves (video, print):
-     * the same names, counts, part pictures, tools and notes and, while the step is not approved, the same serious doubts.
+     * the same names, counts, part pictures, tools, notes and own pictures and, while the step is not approved, the same serious doubts.
      * thumb: size of the part pictures in pixels. Works in every mode, also with ?capture=1 alone.
      */
     describe(i, thumb = 168) {
@@ -2088,6 +2525,8 @@ async function start() {
         parts: partsList(app.plan, i).map((r) => rowInfo(r, thumb)),
         tools: (src.tools || []).map(toolName),
         notes: (src.notes || []).map((n) => ({ kind: n.kind || 'note', text: n.text || '' })),
+        pictures: picturesOf(src),
+        links: linksOf(src),
       };
     },
     /** What the opening card of a chapter shows, as data: its place in the manual, its steps, the parts and tools it needs. */
@@ -2115,7 +2554,7 @@ async function start() {
     picture(what = null, size = 720, lines = 1) {
       let list;
       if (Array.isArray(what)) list = what.map((id) => app.plan.byId.get(id)).filter(Boolean).map((u) => u.index);
-      else if (what == null) list = model.units.filter((u) => app.plan.firstStep[u.index] >= 0).map((u) => u.index);
+      else if (what == null) list = model.units.filter((u) => app.plan.firstStep[u.index] >= 0 && !app.plan.replaced.has(u.index)).map((u) => u.index);
       else {
         const need = chapterNeeds(app.plan, what);
         if (need.first < 0) throw new Error('no such chapter');
@@ -2138,6 +2577,8 @@ async function start() {
     history: () => ({ past: app.past.length, future: app.future.length, asking: !!app.asking, saving: !!app.saving, following: !!app.files, mtime: app.baseMtime }),
     /** Id of the unit drawn at a canvas position (CSS pixels), or null: reads the id buffer of the frame on screen. */
     unitAt(x, y) { const ui = pipe.pick(x, y); return ui >= 0 && model.units[ui] ? model.units[ui].id : null; },
+    /** How a part stands now against its place in the CAD: the 16 numbers of the move, column after column, in CAD axes and mm. */
+    moved(id) { const u = model.byId.get(id); return u.node.matrix.clone().multiply(u.home.clone().invert()).toArray(); },
     state: () => ({ step: app.cur, id: app.plan.steps[app.cur].src.id, t: app.t, playing: app.playing, userCam: app.userCam, changed: app.changed, canSave: app.canSave, card: app.card ? app.card.chapter : null }),
     ready: true,
   });

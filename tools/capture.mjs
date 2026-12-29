@@ -10,6 +10,8 @@
 //                          start  the camera has arrived, the parts wait at their start offset, trails drawn
 //                          mid    half way through the motion
 //                          end    1: everything seated, this step's parts in the accent colour
+//     --view <x,y,z>     look from this direction (CAD axes, from the parts to the camera) instead of the steps' own
+//                        views, to try a view before a rule or "Use this view" stores it; what is framed stays
 //     --size <WxH>       picture size in pixels                          (default 1600x1000)
 //     --ss <n>           supersampling per axis, 1..4                    (default 2)
 //     --out <dir>        output folder                                   (default <data>/captures)
@@ -48,6 +50,15 @@ const wh = (s, name) => { const m = /^(\d+)x(\d+)$/i.exec(s); if (!m) die(`--${n
 function die(msg) { console.error('capture: ' + msg); process.exit(1); }
 
 if (has('help') || has('h')) { const top = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split(/\r?\n/); console.log(top.slice(0, top.findIndex((l) => !l.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(0); }
+{ // an option this tool does not know stops it: left unsaid, "--step 5" would draw every step
+  const VALUE = ['data', 'steps', 'only', 'chapter', 't', 'view', 'size', 'ss', 'out', 'tile', 'cols', 'per-sheet'], FLAG = ['sheet', 'sheet-only', 'ui', 'mobile', 'review', 'verify', 'strict', 'headed'];
+  for (let i = 0; i < argv.length; i++) {
+    const n = argv[i].startsWith('--') ? argv[i].slice(2) : null, key = n?.split('=')[0];
+    if (n !== null && VALUE.includes(n)) i++;
+    else if (n?.includes('=') && VALUE.includes(key)) die(`write --${key} and its value with a space between them, not with "="`);
+    else if (n === null || !FLAG.includes(n)) die(`"${argv[i]}" is not an option of this tool (${key === 'step' ? 'one step is --only <number>; ' : ''}--help lists them all)`);
+  }
+}
 if (!opt('data', null) || opt('data', '').startsWith('--')) die('say which manual: --data <work folder with model/ and steps.json>, for example --data work/turntable --out <folder for the pictures>');
 const data = path.resolve(opt('data', ''));
 if (!fs.existsSync(data) || !fs.statSync(data).isDirectory()) die(`the data folder ${data} does not exist`);
@@ -55,6 +66,8 @@ const stepsFile = opt('steps', 'steps.json');
 const outDir = path.resolve(opt('out', path.join(data, 'captures')));
 const size = wh(opt('size', '1600x1000'), 'size');
 const tile = wh(opt('tile', '480x360'), 'tile');
+const view = opt('view', null) === null ? null : opt('view', '').split(',').map((x) => (x.trim() === '' ? NaN : Number(x)));
+if (view && !(view.length === 3 && view.every(Number.isFinite) && Math.hypot(...view) > 1e-6)) die(`--view wants a direction in CAD axes, for example 1,-1,0.6, got "${opt('view', '')}"`);
 const ss = Math.min(4, Math.max(1, parseFloat(opt('ss', '2')) || 2));
 const cols = Math.max(1, parseInt(opt('cols', '5'), 10));
 const perSheet = Math.max(1, parseInt(opt('per-sheet', '20'), 10));
@@ -109,6 +122,11 @@ async function openPage(viewport, query, context = {}) {
   page.on('pageerror', (e) => errors.push('page error: ' + (e.stack || e)));
   page.on('requestfailed', (r) => errors.push(`request failed: ${r.url()} ${r.failure() ? r.failure().errorText : ''}`));
   page.on('response', (r) => { if (r.status() >= 400) errors.push(`HTTP ${r.status()}: ${r.url()}`); });
+  if (view) await page.route((u) => u.pathname === `/data/${stepsFile}`, async (route) => {       // the page gets the steps with this view; the file stays as it is
+    const answer = await route.fetch(), doc = await answer.json();
+    for (const s of doc.steps) { const { fit = null } = s.camera || {}; s.camera = { dir: view, fit }; }
+    await route.fulfill({ response: answer, body: JSON.stringify(doc) });
+  });
   await page.goto(`${url}/?steps=data/${encodeURIComponent(stepsFile)}&${query}`);
   await page.waitForFunction(() => window.__player && (window.__player.ready || window.__player.error), null, { timeout: 120000 });
   const err = await page.evaluate(() => window.__player.error);

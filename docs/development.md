@@ -20,7 +20,7 @@ CAD file -> extract\ -> model\ -> steps.json -> page, pictures, video, PDF
 | `player\src\main.js`, `quick.js`, `questions.js`, `gfx.js`, `view.js`, `model.js`, `names.js` | the page: its state, dragging and menus, the questions, drawing, the camera, loading, names |
 | `player\serve.mjs` | the local server: hands out the page and the work folder, and saves |
 | `tools\sw_windows.py` | a helper for developers: which windows SolidWorks has open |
-| `tools\capture.mjs`, `tools\make_video.mjs`, `tools\make_pdf.mjs`, `tools\browser.mjs`, `tools\print\` | pictures, video, PDF, and the browser they are drawn with |
+| `tools\capture.mjs`, `tools\make_video.mjs`, `tools\make_pdf.mjs`, `tools\make_web.mjs`, `tools\browser.mjs`, `tools\print\` | pictures, video, PDF, the folder for a web site, and the browser they are drawn with |
 
 The text at the top of each file is its full description. Start there; for the planner it is the only complete one.
 
@@ -51,11 +51,11 @@ npm --prefix tools test
 | Test | What it covers | Time |
 |---|---|---|
 | `t_other.py` | the planner on many small models, and `match_names.py` | 1 min |
-| `t_modules.py` | rules for modules, actions and single steps | 1 min |
+| `t_modules.py` | rules for modules, actions, cables, the first page and single steps | 1 min |
 | `t_patch.py` | corrections of the model | 2 min |
 | `t_intake.py` | reading STEP files, also odd and broken ones; `build_model.py`; `new_manual.py` | 2 min |
 | `t_update.py` | `new_manual.py --update` and `--back` | 2 min |
-| `npm --prefix tools test` | the page in a real browser, the edits, the command line, the server (`test_edit.mjs` and `test_player.mjs`). Needs the packages for [video and PDF](../README.md#video-and-pdf) | 4 min |
+| `npm --prefix tools test` | the page in a real browser, the edits, the command line, the server (`test_guide.mjs`, `test_web.mjs`, `test_edit.mjs` and `test_player.mjs`). Needs the packages for [video and PDF](../README.md#video-and-pdf) | 4 min |
 
 The times are from a desktop PC with 16 threads, the five Python tests side by side. `t_other.py`, `t_modules.py` and `t_update.py`
 take `--list`, and the start of a case name to run only a part.
