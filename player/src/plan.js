@@ -52,6 +52,7 @@
 // motor."). It plays at its place like any chapter; readers mark it and its steps as optional and show the condition
 // (optionalOf). Its parts are not shown afterwards because no later chapter has it in its context: that is the writer's
 // part of it, and a chapter that is not optional itself but shows an optional one is reported as a problem.
+import { lookProblems } from './look.js';
 
 export const CAM_S = 0.8;        // seconds: camera travels to the step's view, the step's parts wait at their start
 export const ENTRY_S = 1.2;      // seconds per parts entry; entries play one after another
@@ -165,6 +166,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export function buildPlan(doc, units, mates = []) {
   const problems = [];
   const say = (level, step, text) => problems.push({ level, step, text });
+  for (const text of lookProblems(doc.look)) say('warning', null, `${text}: it is not used`);
   const byId = new Map(units.map((u) => [u.id, u]));
   const n = units.length;
   const cables = units.filter((u) => u.cable);                // drawn by the readers that can; the others know nothing of them

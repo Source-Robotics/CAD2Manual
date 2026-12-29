@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Assembly manual</title>
 <link rel="icon" href="data:,">
+<script>
+/* Before the page is drawn: whoever chose the dark page gets no white flash. main.js does the rest, and all of it where this is not allowed to run. */
+if (!/[?&]capture=1/.test(location.search)) {
+  var d = document.documentElement, s = {}, t, g;
+  try { s = JSON.parse(localStorage.getItem('manual.settings')) || s; } catch (e) { /* nothing is remembered: the look of the manual */ }
+  t = s.theme || d.dataset.theme || 'light'; g = s.ground || d.dataset.ground || 'page';
+  if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  d.dataset.theme = t === 'dark' ? 'dark' : 'light';
+  d.dataset.ground = g === 'light' || g === 'dark' ? g : d.dataset.theme;
+}
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -26,6 +37,9 @@
       <button id="rvSave" type="button" class="primary">Save</button>
     </div>
     <div id="counter" aria-live="off"></div>
+    <button id="setBtn" class="icon" type="button" aria-label="Settings" title="Settings (S)" aria-expanded="false" aria-controls="settings" inert>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.1 14.6a1.6 1.6 0 0 0 .3 1.7l.1.1a1.9 1.9 0 1 1-2.7 2.7l-.1-.1a1.6 1.6 0 0 0-2.7 1.1v.2a1.9 1.9 0 0 1-3.9 0v-.1a1.6 1.6 0 0 0-2.8-1.1l-.1.1a1.9 1.9 0 1 1-2.7-2.7l.1-.1a1.6 1.6 0 0 0-1.1-2.7h-.2a1.9 1.9 0 0 1 0-3.9h.1a1.6 1.6 0 0 0 1.1-2.8l-.1-.1a1.9 1.9 0 1 1 2.7-2.7l.1.1a1.6 1.6 0 0 0 2.7-1.1v-.2a1.9 1.9 0 0 1 3.9 0v.1a1.6 1.6 0 0 0 2.8 1.1l.1-.1a1.9 1.9 0 1 1 2.7 2.7l-.1.1a1.6 1.6 0 0 0 1.1 2.7h.2a1.9 1.9 0 0 1 0 3.9h-.1a1.6 1.6 0 0 0-1.4 1.1z" stroke-width="1.7"/><circle cx="12" cy="12" r="3" stroke-width="1.7"/></svg>
+    </button>
     <div id="progress"><div id="progressFill"></div></div>
   </header>
 
@@ -44,6 +58,7 @@
     </div>
     <div id="stageBtns">
       <button id="qBack" type="button" hidden>Back to the question</button>
+      <button id="autoBtn" type="button" hidden>Pause</button>
       <button id="resetView" type="button" hidden>Reset view</button>
       <button id="fsBtn" class="round" type="button" hidden aria-label="Full screen" aria-pressed="false" title="Full screen (F)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
@@ -60,12 +75,13 @@
         <p id="ccOptional" class="optional" hidden></p>
         <img id="ccPic" alt="">
         <div id="ccCols">
+          <div id="ccOnBox" hidden><h3>You were here</h3><p id="ccWas"></p></div>
           <div id="ccLinksBox" hidden><h3>Links</h3><ul id="ccLinks"></ul></div>
           <div id="ccTipsBox" hidden><h3>How to use this manual</h3><ul id="ccTips"></ul></div>
-          <div id="ccPartsBox"><h3>Parts</h3><ul id="ccParts"></ul></div>
+          <div id="ccPartsBox"><h3>Parts</h3><p id="ccHave" hidden><span id="ccHaveText" role="status"></span> <button id="ccHaveNone" type="button" class="link">Clear all ticks</button></p><span id="ccTickHint" hidden>Arrow keys go through the parts.</span><ul id="ccParts"></ul></div>
           <div id="ccToolsBox"><h3>Tools</h3><div id="ccTools"></div></div>
         </div>
-        <button id="ccGo" type="button" class="primary">Start this chapter</button>
+        <div id="ccFoot"><button id="ccGo" type="button" class="primary">Start this chapter</button><button id="ccOn" type="button" hidden>From the beginning</button></div>
       </div>
     </div>
     <div id="loading"><div id="loadingText">Loading the model</div><div id="loadingBar"><div id="loadingFill"></div></div></div>
@@ -83,7 +99,7 @@
       <div id="stepHead">
         <div id="stepNo"><span id="stepNoText"></span><span id="stepMark" hidden>proposed, not checked yet</span></div>
         <p id="stepOpt" class="optional" hidden></p>
-        <h1 id="title"></h1>
+        <h1 id="title" tabindex="-1"></h1>
         <p id="text"></p>
         <ul id="links" aria-label="Web pages for this step"></ul>
         <ul id="doubts" aria-label="Open doubts about this step"></ul>
@@ -144,6 +160,7 @@
         <details id="rvProblems"><summary></summary><ul></ul></details>
       </section>
     </div>
+    <section id="settings" hidden aria-labelledby="setTitle"></section>
     <nav id="nav" aria-label="Steps" inert>
       <button id="prev" type="button" aria-label="Previous step">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>Back</span>

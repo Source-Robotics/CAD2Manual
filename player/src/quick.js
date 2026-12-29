@@ -333,6 +333,7 @@ export class Remarks {
 
   /** Start a remark about a part: from the menu of the part. */
   tell(units, name) {
+    this.h.showPanel();
     this.write({ about: { units, name } });
     this.render();
     $('#rkBox').scrollIntoView({ block: 'center' });

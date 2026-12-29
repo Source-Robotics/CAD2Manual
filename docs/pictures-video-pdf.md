@@ -100,7 +100,8 @@ web\
     pictures\                           your own photos and the logo
 ```
 
-With `--title` the manual opens with a cover: the finished product, all parts and tools, and your logo if you give one. Both can also
+With `--title` the manual opens with a cover: the finished product, all parts and tools, and your logo if you give one
+(`--logo-dark`: the same logo in a light colour with a transparent background, for the dark page). Both can also
 stand in [`steps.json`](file-formats.md#stepsjson), as `title` and `logo`. The parts come from the CAD, so what is not drawn there (wires,
 glue) is not in the list; parts that only an optional chapter needs are marked. `--final` leaves out the "proposal" marks and the open
 doubts; the tool names the steps that still have one. It also tells you when a photo or the logo carries the place where it was taken, as
@@ -108,6 +109,28 @@ phone photos do, and when a text names a folder of your computer.
 
 A second run makes the folder again. The tool refuses a folder that holds a file it did not make, and one that holds the work folder
 itself. The model in the folder is without the shapes of parts that a correction took out or replaced.
+
+### What readers can set
+
+The wheel at the top right of the page opens the settings:
+
+| | |
+|---|---|
+| Page | light, dark, or like the device |
+| 3D background | like the page, light, or dark |
+| Buttons, new parts in a step | their colours. The page says when parts of the model have the colour for new parts anyway |
+| Parts that are there already | as they are, or pale, so that the new ones stand out |
+| Text size, speed | up to 1.3 times as large; from half to twice as fast |
+| When a step has played | stop, play it again, or go on to the next step after the time it takes to read it. "Pause" stops everything; a new chapter always waits, because that is when the parts are fetched |
+| Keep the screen on | while the page is open and in front, up to an hour after the last touch. Browsers allow it only on `https` pages and on the computer that serves the page |
+
+The cover offers to go on where the reader stopped, and the parts on it can be ticked off while they are laid out. All of this stays in the
+reader's browser. All manuals on one web address share the settings; the step and the ticks belong to one manual, by its title.
+
+A page of yours that shows the manual in a frame has to allow two things: `<iframe src="..." allow="screen-wake-lock; fullscreen">`.
+
+You choose what a manual looks like for somebody who has set nothing: open the review, set it, and press "Use this look for every reader".
+It is saved as [`look`](file-formats.md#stepsjson) in `steps.json`. Then make the web folder again: one that is there already keeps its old look.
 
 Do not upload the work folder itself: it holds your CAD export, your remarks and paths of your computer. Everybody who can open the page can
 also save the 3D model from it. The page needs a web server; opened as a file from the disk it cannot load its data. `player.js`

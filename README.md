@@ -24,6 +24,8 @@ through. The same steps also become a video and a printable PDF.
   that nothing holds: the step is marked and says what was measured.
 - **Leaves the decisions to you.** You go through the steps in the browser, answer the planner's questions, move steps and
   parts, or write rules. The plan is made again and keeps what you approved.
+- **Works at the bench.** Readers set a dark or light page, colours, text size and speed. The page can keep the screen on,
+  and it remembers where they stopped.
 - **Runs on your computer.** Nothing is uploaded. A finished manual is a folder of static files.
 
 ## Install

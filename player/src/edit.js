@@ -28,6 +28,7 @@
 //   { do: 'set', step, title, text, tools, notes, camera } what a step says and how it is looked at
 //   { do: 'approve', step, on: true }
 //   { do: 'release', step | chapter }                      give a step or a chapter back to the planner
+//   { do: 'look', look: { theme: 'dark', ... } }           how the manual looks for its readers (see look.js); {} for the start values
 //
 // What the file must stay (every edit is checked for it): each part is put on once; what a chapter builds on the bench is
 // mounted as one piece, after it was built; ids are there once; the steps of a chapter follow each other; and no part of
@@ -47,6 +48,7 @@
 //   taken_out: [{ chapter, title, step }]    steps without parts that a rule makes and the owner took out
 import { buildPlan, optionalOf } from './plan.js';
 import { partName, kindName } from './names.js';
+import { START, OF_A_MANUAL, cleanLook, lookProblems } from './look.js';
 
 export class Refused extends Error {}
 const refuse = (text) => { throw new Refused(text); };
@@ -130,7 +132,7 @@ class Draft {
     this.before = doc;
     this.model = model;
     this.byId = new Map(model.units.map((u) => [u.id, u]));
-    this.doc = { ...doc, chapters: doc.chapters.slice(), steps: doc.steps.slice() };
+    this.doc = this.start = { ...doc, chapters: doc.chapters.slice(), steps: doc.steps.slice() };
     this.was = readParts(doc);
     this.mountOf = new Map(this.was.mounts.map((m) => [m.entry, m]));     // parts entry -> what it mounts; follows a copied entry
     this.no = new Map(doc.steps.map((s, i) => [s.id, i + 1]));
@@ -564,6 +566,19 @@ const EDITS = {
     d.says.push(`${cap(d.name(s))} is ${on ? 'approved' : 'proposed again'}.`);
   },
 
+  look(d, e) {
+    const wrong = lookProblems(e.look === undefined ? null : e.look);
+    if (wrong.length) refuse(wrong[0] + '.');
+    const now = Object.fromEntries(Object.entries(cleanLook(e.look, OF_A_MANUAL)).filter(([k, v]) => v !== START[k]));
+    if (JSON.stringify(now) === JSON.stringify(d.doc.look || {})) return;
+    const all = Object.entries(d.doc), place = (name) => all.findIndex(([k]) => k === name), at = place('look');
+    if (!Object.keys(now).length) all.splice(at, 1);
+    else if (at >= 0) all[at] = ['look', now];
+    else all.splice(1 + Math.max(...['version', 'model', 'questions', 'answers', 'title', 'logo'].map(place)), 0, ['look', now]);      // with the name and the logo, where the planner puts it too
+    d.doc = Object.fromEntries(all);
+    d.says.push(Object.keys(now).length ? 'The manual has this look now, for every reader who has not chosen another one.' : 'The manual has its plain look again.');
+  },
+
   release(d, e) {
     if (isStep(e.chapter)) {
       const k = d.chapterAt(e.chapter);
@@ -890,13 +905,13 @@ function contextsFollow(d) {
 }
 
 // ------------------------------------------------------------------ the way in from outside
-const QUIET = new Set(['set', 'approve', 'release', 'rename chapter']);       // no part and no order changes: nothing to check
+const QUIET = new Set(['set', 'approve', 'release', 'rename chapter', 'look']);       // no part and no order changes: nothing to check
 
 export function applyEdit(doc, edit, model) {
   if (!edit || typeof edit !== 'object' || !Object.prototype.hasOwnProperty.call(EDITS, edit.do)) refuse(`I do not know this edit: ${edit && edit.do ? `"${edit.do}"` : JSON.stringify(edit)}. There are: ${Object.keys(EDITS).join(', ')}.`);
   const d = new Draft(doc, model);
   EDITS[edit.do](d, edit);
-  const touched = d.steps.length !== doc.steps.length || d.steps.some((s, i) => s !== doc.steps[i]) || d.doc.chapters.some((c, i) => c !== doc.chapters[i]);
+  const touched = d.steps.length !== doc.steps.length || d.steps.some((s, i) => s !== doc.steps[i]) || d.doc.chapters.some((c, i) => c !== doc.chapters[i]) || d.doc !== d.start;
   if (!touched) return { doc, says: ['Nothing changed: it is like that already.'], look: [], changed: [], go: null, numbers: numbersOf(doc, doc), same: true };
   if (!QUIET.has(edit.do)) settle(d);
   const old = new Map(doc.steps.map((s, i) => [s.id, { s, i }]));

@@ -23,6 +23,9 @@ import { buildPlan, evaluate, makeState, fitBoxes, partsList, ease, seriousFlags
 import { fitView, blendViews, applyView, setClip, viewOf, withCamera } from './view.js';
 import { Questions } from './questions.js';
 import { partName, kindName, toolName, subAssembly, stringifySteps, writerFor } from './names.js';
+import { START, OF_A_MANUAL, NUMBER, apart, cleanLook, colourWord, lookOf, settled } from './look.js';
+import { SettingsPanel, onOwnChanged, place, readOwn, ticks, writeOwn } from './settings.js';
+import { Awake, whyNotAwake } from './bench.js';
 import { applyEdit, chapterAcross, numbersOf, Refused, NOT_MEASURED } from './edit.js';
 import { dragInContents, PartMenu, Remarks } from './quick.js';
 
@@ -46,10 +49,9 @@ const CARDS = SHOW_UI && !CAPTURE && !REVIEW;     // a reader gets an opening ca
 const AUTO = REVIEW && q.get('auto') !== '0';     // review mode saves by itself and follows the file on disk
 const STEPS_URL = q.get('steps') || 'data/steps.json';
 const FOV = 26;                 // degrees, vertical: a long lens, close to a technical drawing
-const ACCENT = 0xff7a1a;        // arriving parts
-const TRAIL = 0xe25c10;         // path lines and arrow heads: the accent colour a shade deeper, drawn on a white band
-const STAGE_BG = 0xeef0f2;
+let look = lookOf(START);       // the colours of the page and of the 3D picture, see applySettings()
 const GHOST = 0.2;              // opacity of the parts that are drawn see-through because they hide the step's parts
+const GHOST_DARK = 0.3;         // the same on a dark ground, where a fifth of a black part is nothing
 const GHOST_BELOW = 0.2;        // see-through starts when less than this fraction of the step's parts can be seen
 const GHOST_UNTIL = 0.55;       // and peels layers away until this much is seen
 const CABLE_UNTIL = 0.8;        // a cable that a step lays is to be seen along this share of its way
@@ -63,7 +65,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const app = {
   doc: null, plan: null, model: null, pipe: null, state: null,
   cur: 0, t: 1, playing: false, t0: 0,
-  userCam: false, from: null, glide: null, dirty: false, views: new Map(), ghosts: new Map(), locators: new Map(), callouts: new Map(), probe: null, clipRadius: 1,
+  userCam: false, from: null, glide: null, dirty: false, views: new Map(), ghosts: new Map(), locators: new Map(), callouts: new Map(), tight: new Set(), probe: null, clipRadius: 1,
   canSave: false, baseMtime: null, thumbs: new Map(), write: stringifySteps,
   picked: -1,                                      // the unit whose name was asked for by a click
   saved: null, savedText: '',                      // the document as it is on disk, as far as this page knows, and its text
@@ -72,6 +74,10 @@ const app = {
   menu: null, rk: null,                            // review mode: the menu of a part, the remarks
   manual: null, card: null, gone: new Set(),        // gone: addresses of pictures that could not be loaded into the 3D area
   q: null, qFile: null, qReturn: null, canSaveAnswers: false,   // review mode: the questions for the owner and the answers file
+  own: CAPTURE ? {} : readOwn(), set: START, panel: null,       // the settings: what this reader has chosen, what counts, and the panel that shows them
+  rest: null, held: false, stopped: false, touched: 0, pressed: false, fingers: 0,      // a step has played: what comes next and when; the reader said "Pause", and did that stop a step while it played; when they last did something
+  pale: null, placeAt: undefined, away: 0, colours: null,       // see applyPale, keepPlace, taken
+  awake: null,                                                  // the screen stays on (bench.js)
 };
 const player = { ready: false, error: null };
 window.__player = player;
@@ -90,13 +96,13 @@ const trailRoot = new THREE.Group();            // its children are in CAD mm: i
 trailRoot.matrixAutoUpdate = false;
 overlay.add(trailRoot);
 // A path line is a white band with accent dashes on it and an arrow head where the part goes. The band keeps the dashes
-// readable where they cross an arriving, accent-coloured part; on the light background it disappears.
+// readable where they cross an arriving, accent-coloured part; on the light background it disappears. On a dark one it is dark.
 const lineOpts = { depthTest: false, depthWrite: false, transparent: true, alphaToCoverage: true };
-const trailHalo = new LineMaterial({ ...lineOpts, color: 0xffffff, linewidth: 5.2, opacity: 0.94 });
-const trailMat = new LineMaterial({ ...lineOpts, color: TRAIL, linewidth: 2.6, dashed: true, dashSize: 7, gapSize: 4.5 });
+const trailHalo = new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.halo), linewidth: 5.2, opacity: 0.94 });
+const trailMat = new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.trail), linewidth: 2.6, dashed: true, dashSize: 7, gapSize: 4.5 });
 const headOpts = { depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide };
-const headHaloMat = new THREE.MeshBasicMaterial({ ...headOpts, color: 0xffffff, opacity: 0.94 });
-const headMat = new THREE.MeshBasicMaterial({ ...headOpts, color: TRAIL });
+const headHaloMat = new THREE.MeshBasicMaterial({ ...headOpts, color: NUMBER(look.scene.halo), opacity: 0.94 });
+const headMat = new THREE.MeshBasicMaterial({ ...headOpts, color: NUMBER(look.scene.trail) });
 const HEAD_L = 14, HEAD_W = 5.5, HEAD_EDGE = 2.2;   // arrow head: length, half width, white edge, in screen pixels
 let trail = null;                                   // { n, line, under, head, headUnder }
 const camCad = new THREE.Vector3();
@@ -157,31 +163,33 @@ function updateTrails(st) {
 }
 
 // Quantity labels: "4 ×" beside a group of identical parts that arrive together.
-const LABEL_H = 24, LABEL_GAP = 7;                   // screen pixels
+const LABEL_GAP = 7;                                 // screen pixels, as LABEL_H
+let LABEL_H = 24, labelK = 1, labelWant = 1;         // larger with the text of the page (labelWant, see sizeLabels), but not where they do not fit (labelK, see updateLabels)
+let callBoxes = [];                                  // where the names beside the picture stand: left, top, right, bottom
 const labelTextures = new Map();
 const labelSprites = [];
 
 function labelTexture(text, name = false) {
-  const key = (name ? 'n:' : 'q:') + text;
+  const key = (name ? 'n:' : 'q:') + text + (labelK === 1 ? '' : '@' + labelK);
   let t = labelTextures.get(key);
   if (t) return t;
   const S = 3, h = LABEL_H, pad = 8;
   const cv = document.createElement('canvas');
   const ctx = cv.getContext('2d');
-  const font = (px) => `700 ${px}px system-ui, "Segoe UI", Roboto, Arial, sans-serif`;
-  ctx.font = font(14.5);
+  const font = `700 ${14.5 * labelK}px system-ui, "Segoe UI", Roboto, Arial, sans-serif`;
+  ctx.font = font;
   const w = Math.ceil(ctx.measureText(text).width) + pad * 2;
   cv.width = w * S; cv.height = h * S;
   ctx.scale(S, S);
   ctx.beginPath();
   ctx.roundRect(1, 1, w - 2, h - 2, (h - 2) / 2);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = look.scene.chip;
   ctx.fill();
   ctx.lineWidth = 1.5;
-  ctx.strokeStyle = name ? '#5b6470' : '#e25c10';     // a name is not a quantity: no accent colour
+  ctx.strokeStyle = name ? look.scene.chipEdge : look.scene.trail;     // a name is not a quantity: no accent colour
   ctx.stroke();
-  ctx.font = font(14.5);
-  ctx.fillStyle = '#1a1d21';
+  ctx.font = font;
+  ctx.fillStyle = look.scene.chipInk;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, w / 2, h / 2 + 0.5);
@@ -242,8 +250,8 @@ function captionPoint(g) {
 // name (which hole takes the long one?), and so does every cable a step lays ("to J6").
 const MIXED = 8;                                     // up to this many screws of a step are named one by one, more in groups
 const CALL_GAP = 38;                                 // screen pixels between what is named and the names
-const callLine = new LineMaterial({ ...lineOpts, color: 0x3d4652, linewidth: 1.6 });
-const callHalo = new LineMaterial({ ...lineOpts, color: 0xffffff, linewidth: 4.4, opacity: 0.9 });
+const callLine = new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.call), linewidth: 1.6 });
+const callHalo = new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.halo), linewidth: 4.4, opacity: 0.9 });
 const callRoot = new THREE.Group();                  // its children are in world space
 overlay.add(callRoot);
 let callLines = null;                                // { n, line, under }
@@ -310,6 +318,7 @@ function updateCallouts(st, used, counts) {
   const b = app.model.bounds, U = app.model.units, W = app.pipe.cssW, H = app.pipe.cssH;
   const calls = calloutsOf(app.cur).list.filter((c) => st.visible[c.unit]);
   if (callLines) callRoot.visible = false;
+  callBoxes = [];
   if (!calls.length || st.trailAlpha < 0.02) return used;
   const world = (p, ui) => new THREE.Vector3(p[0] + st.offset[ui * 3], p[1] + st.offset[ui * 3 + 1], p[2] + st.offset[ui * 3 + 2]).applyMatrix4(b.toWorld);
   const placed = calls.map((c) => {
@@ -334,6 +343,7 @@ function updateCallouts(st, used, counts) {
   const sy = 2 * LABEL_H * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) / H;
   for (const p of placed) {
     p.ly -= shift;
+    callBoxes.push([right ? edge : edge - p.w, p.ly - LABEL_H / 2, right ? edge + p.w : edge, p.ly + LABEL_H / 2]);
     const alpha = st.trailAlpha * (p.c.cable ? Math.min(1, Math.max(0, (st.grow[p.c.unit] - U[p.c.unit].cable.labelAt) / 0.15 + 1)) : 1);      // the name of a cable comes when the cable is there
     vA.copy(p.from).project(camera);
     const z = vA.z;
@@ -368,7 +378,22 @@ function labelBox(sp) {
   return { x: Math.round((v.x + 1) / 2 * app.pipe.cssW + (0.5 - sp.center.x) * w), y: Math.round((1 - v.y) / 2 * app.pipe.cssH - (0.5 - sp.center.y) * h), w };
 }
 
+/** The labels of the step. Larger ones, where they fit: where two would lie on each other, or one on a button or over the edge, this step keeps the normal size. */
 function updateLabels(st, rings) {
+  const size = (k) => { labelK = k; LABEL_H = 24 * k; };
+  size(app.tight.has(app.cur) ? 1 : labelWant);
+  const boxes = layLabels(st, rings);
+  if (labelK === 1 || app.userCam || app.t < app.plan.steps[app.cur].timing.camEnd) return;      // on the way there, and in the reader's own view, everything lies somewhere else
+  const W = app.pipe.cssW, on = (p, q) => p[0] < q[2] - 1 && q[0] < p[2] - 1 && p[1] < q[3] - 1 && q[1] < p[3] - 1;
+  if (boxes.every((p, k) => p[0] >= 0 && p[2] <= W && !on(p, [0, 0, 106, 52]) && !boxes.slice(k + 1).some((q) => on(p, q)))) return;      // 106 x 52: the round buttons at the top left
+  app.tight.add(app.cur);
+  size(1);
+  layLabels(st, rings);
+}
+
+/** -> where they stand: left, top, right, bottom in screen pixels */
+function layLabels(st, rings) {
+  const boxes = [];
   const named = calloutsOf(app.cur);
   const groups = app.plan.steps[app.cur].labels.filter((g) => !named.screws.has(g.units[0]));
   const names = app.plan.steps[app.cur].names, stacked = [];
@@ -381,7 +406,7 @@ function updateLabels(st, rings) {
     // "show" of a step: every chapter whose finished work the step shows is named, in a caption under it.
     // Where another named group covers the place under it, the caption stands above its group, if that place is free.
     // Captions that would cover each other move down, the upper one first: every name stays readable.
-    const placed = [];
+    const placed = [], inside = (x, w) => Math.max(4 + w / 2, Math.min(app.pipe.cssW - 4 - w / 2, x));      // a name that would run out of the picture moves in, as far as it takes
     const caps = names.filter((g) => g.units.some((ui) => st.visible[ui])).map((g) => {
       const tex = labelTexture(g.text, true), { w, h } = tex.userData;
       const poses = app.plan.steps[app.cur].poses;
@@ -394,7 +419,7 @@ function updateLabels(st, rings) {
       c.up = over > 0 && covered(x0, under + c.h / 2) && !covered(x1, over + c.h / 2);
       c.low = [x0, under];
       c.at = c.up ? c.top : c.below;
-      c.x = c.up ? x1 : x0;
+      c.x = inside(c.up ? x1 : x0, c.w);
       c.y = c.up ? over : under;
     }
     caps.sort((p, q) => p.up - q.up || p.y - q.y || p.x - q.x);      // those that stand above their group come last: they can still go below it
@@ -403,20 +428,22 @@ function updateLabels(st, rings) {
       for (let moved = true; moved;) {
         moved = false;
         for (const o of placed) if (Math.abs(c.x - o.x) < (c.w + o.w) / 2 + 2 && c.y + c.dy < o.y + o.dy + o.h + 1 && o.y + o.dy < c.y + c.dy + c.h + 1) {      // 1 here and 2 below: with the same number rounding could move a name for ever
-          if (c.up) Object.assign(c, { up: false, at: c.below, x: c.low[0], y: c.low[1], dy: 0 });      // pushed on above, it would stand at another group
+          if (c.up) Object.assign(c, { up: false, at: c.below, x: inside(c.low[0], c.w), y: c.low[1], dy: 0 });      // pushed on above, it would stand at another group
           else c.dy = o.y + o.dy + o.h + 2 - c.y;
           moved = true;
           break;
         }
       }
       placed.push(c);
+      boxes.push([c.x - c.w / 2, c.y + c.dy, c.x + c.w / 2, c.y + c.dy + c.h]);
       const { at, tex } = c;
       const sp = labelSprite(used++);
       if (sp.material.map !== tex) { sp.material.map = tex; sp.material.needsUpdate = true; }
       sp.material.opacity = st.trailAlpha;
       sp.position.copy(at);
       sp.scale.set(sy * tex.userData.w / tex.userData.h, sy, 1);
-      sp.center.set(0.5, c.up ? (c.dy - LABEL_GAP) / tex.userData.h : 1 + (LABEL_GAP + c.dy) / tex.userData.h);
+      const x0 = onScreen(at)[0], x = inside(x0, c.w);
+      sp.center.set(x === x0 ? 0.5 : 0.5 + (x0 - x) / c.w, c.up ? (c.dy - LABEL_GAP) / tex.userData.h : 1 + (LABEL_GAP + c.dy) / tex.userData.h);
       sp.visible = true;
     }
     // where the quantity labels end up (stacked): bearings and the screw through them have one place, their labels stand below each other
@@ -451,12 +478,14 @@ function updateLabels(st, rings) {
       let far = x + w;
       if (e && !ring) for (const o of [...(e.via || []), e.from]) far = Math.max(far, onScreen(vA.set(u.centre[0] + rightCad.x * half + o[0], u.centre[1] + rightCad.y * half + o[1], u.centre[2] + rightCad.z * half + o[2]).applyMatrix4(b.toWorld))[0] + gap + w);
       stacked.push({ x, y: y + dy, w, far });
+      boxes.push([x, y + dy - h / 2, x + w, y + dy + h / 2]);
       sp.center.set(-gap / w, 0.5 + dy / h);
       sp.visible = true;
     }
   }
   used = updateCallouts(st, used, stacked);
   for (let k = used; k < labelSprites.length; k++) labelSprites[k].visible = false;
+  return [...boxes, ...callBoxes];
 }
 
 // ------------------------------------------------------------------ locator rings round very small arriving parts
@@ -478,8 +507,8 @@ function ringTexture(radius) {
   cv.width = cv.height = size;
   const ctx = cv.getContext('2d');
   const arc = (w, style) => { ctx.beginPath(); ctx.arc(size / 2, size / 2, RING_AT * size, 0, 2 * Math.PI); ctx.lineWidth = w * RING_AT * size / Math.pow(1.06, step); ctx.strokeStyle = style; ctx.stroke(); };
-  arc(RING_BAND, 'rgba(255,255,255,0.94)');
-  arc(RING_LINE, '#' + TRAIL.toString(16).padStart(6, '0'));
+  arc(RING_BAND, look.scene.halo + 'f0');
+  arc(RING_LINE, look.scene.trail);
   t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   ringMaps.set(step, t);
@@ -750,12 +779,47 @@ function ghostAt(i, t) {
   return { a, b, k: b.t > a.t ? ease((t - a.t) / (b.t - a.t)) : 1 };
 }
 
+/**
+ * What is there already is washed out, when the reader wants that: every unit gets a number from 0 to 1 (uPale). It changes while the
+ * camera arrives, from what is on the screen (see keepPale). A step that brings no parts shows everything as it is, and what is drawn
+ * see-through (ghost, see ghostAt) is not washed out as well: together they would leave nothing of it.
+ */
+function applyPale(ghost) {
+  const on = app.set.old === 'pale';
+  if (!on && !app.pale) return;
+  if (on && (!app.pale || app.pale.plan !== app.plan || app.pale.i !== app.cur)) {
+    const of = (s) => { const x = new Float32Array(app.model.units.length); if (s && s.own.length) for (const ui of s.home) x[ui] = 1; return x; };
+    const from = of(app.plan.steps[app.cur - 1]), now = app.pale && app.pale.now;
+    if (now) now.forEach((x, ui) => { if (x >= 0) from[ui] = x; });
+    app.pale = { plan: app.plan, i: app.cur, from, to: of(app.plan.steps[app.cur]) };
+  }
+  const a = new Set(ghost.a.set), b = new Set(ghost.b.set), clear = (ui) => (a.has(ui) ? 1 - ghost.k : 0) + (b.has(ui) ? ghost.k : 0);
+  for (const u of app.model.units) setPale(u, on ? paleNow(u.index) * (1 - clear(u.index)) : 0);
+  if (!on) app.pale = null;
+}
+function paleNow(ui) {
+  const { from, to } = app.pale;
+  return from[ui] + (to[ui] - from[ui]) * ease(Math.min(1, app.t / app.plan.steps[app.cur].timing.camEnd));
+}
+/** Another step comes, or this one again: what is seen now is where its change begins. Without this every replay would flash. */
+function keepPale() {
+  if (!app.pale || app.pale.plan !== app.plan || app.pale.i !== app.cur) return;
+  app.pale.now = app.model.units.map((u) => (app.state.visible[u.index] ? paleNow(u.index) : -1));
+  app.pale.i = -1;
+}
+function setPale(u, pale) {
+  if ((u.pale || 0) === pale) return;
+  for (const mesh of u.meshes) mesh.material.uniforms.uPale.value = pale;
+  u.pale = pale;
+}
+
 function update() {
   const { plan, state } = app;
   const ghost = ghostAt(app.cur, app.t);        // borrows the scene: must come before the step is set up
   const rings = locatorOf(app.cur).rings;       // the same
   evaluate(plan, app.cur, app.t, state);
   applyUnits(state);
+  applyPale(ghost);
   const b = app.model.bounds;
   if (!app.userCam) {
     const v1 = stepView(app.cur);
@@ -765,11 +829,11 @@ function update() {
       const k = (performance.now() - app.glide.t0) / 450;
       if (k >= 1) app.glide = null; else { v = blendViews(app.glide.from, v, ease(k)); app.dirty = true; }
     }
-    applyView(camera, v, b.centre, app.clipRadius);
+    applyView(camera, v, b.centre, reachOf(app.cur));
     syncOrbitUp();
     if (controls) controls.target.copy(v.target);
   } else {
-    setClip(camera, b.centre, app.clipRadius);
+    setClip(camera, b.centre, reachOf(app.cur));
   }
   updateTrails(state);
   updateLabels(state, rings);
@@ -780,12 +844,13 @@ function update() {
     // What hides the step's parts turns see-through while the camera arrives; what hides them only on their way in
     // is see-through for that stretch. The frame is a cross-fade of the picture with the units of the moment before
     // see-through and the one with those of the moment after: without a, without b, and with everything (share GHOST).
+    const G = look.ground === 'dark' ? GHOST_DARK : GHOST;
     const show = (set) => (on) => { for (const ui of set) if (state.visible[ui]) app.model.units[ui].node.visible = on; };
-    const wa = (1 - GHOST) * (1 - gk), wb = (1 - GHOST) * gk;
-    if (ga.sig === gb.sig) fade = { alpha: 1 - (1 - GHOST), show: show(gb.set) };
+    const wa = (1 - G) * (1 - gk), wb = (1 - G) * gk;
+    if (ga.sig === gb.sig) fade = { alpha: G, show: show(gb.set) };
     else if (!ga.set.length) fade = { alpha: 1 - wb, show: show(gb.set) };
     else if (!gb.set.length) fade = { alpha: 1 - wa, show: show(ga.set) };
-    else fade = { alpha: 1 - (1 - GHOST), show: show(ga.set), other: { weight: wb, show: show(gb.set) } };
+    else fade = { alpha: G, show: show(ga.set), other: { weight: wb, show: show(gb.set) } };
   } else if (state.fadeAlpha >= 0) {
     fade = { alpha: state.fadeAlpha, show: (on) => { for (const u of app.model.units) if (state.fading[u.index]) u.node.visible = on; } };
   }
@@ -800,33 +865,128 @@ function seeThrough(i, t) {
 
 function frame(now) {
   requestAnimationFrame(frame);
+  if (document.hidden) return;                           // nothing plays while nobody sees it
   if (app.playing) {
-    app.t = Math.min(1, Math.max(0, now - app.t0) / (app.plan.steps[app.cur].timing.duration * 1000));
-    if (app.t >= 1) app.playing = false;
+    app.t = Math.min(1, Math.max(0, now - app.t0) * app.set.speed / (app.plan.steps[app.cur].timing.duration * 1000));
+    if (app.t >= 1) { app.playing = false; rest(); }
     app.dirty = true;
-  }
+  } else if (app.rest && now >= app.rest.until) afterRest(now);
   if (!app.dirty) return;
   app.dirty = false;
   update();
 }
 
+/**
+ * A step has played: play it again or go on to the next one, when the reader wants that. After a pause: for "again" a short one,
+ * for "next" as long as it takes to read the step.
+ */
+function rest() {
+  const what = whatNext(), s = app.plan.steps[app.cur];
+  setRest(null);
+  showAuto();
+  if (!what || app.held || CAPTURE) return;
+  const words = Object.values(readingWords(s.src)).reduce((a, b) => a + b, 0);
+  setRest(what, what === 'again' ? 1500 : Math.max(3000, words / 3 * 1000));
+}
+
+/** What comes when the step on screen has played: 'again', 'next', or null. In the review a step never goes away by itself: somebody may be writing about it. */
+function whatNext() {
+  const what = app.set.end;
+  if (what === 'again') return app.plan.steps[app.cur].entries.length && !STILL.matches ? what : null;
+  return what === 'next' && !REVIEW && app.cur < app.plan.steps.length - 1 ? what : null;
+}
+const STILL = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/** what: 'again', 'next', or null for nothing. "Next" shows how much of the pause is left. */
+function setRest(what, ms = 0) {
+  app.rest = what ? { what, ms, until: performance.now() + ms } : null;
+  const b = $('#next');
+  b.classList.remove('waits');
+  if (what !== 'next' || !$('#settings').hidden) return;      // under the open settings it waits, see busy()
+  b.style.setProperty('--wait', ms + 'ms');
+  void b.offsetWidth;                                   // the line starts from nothing again
+  b.classList.add('waits');
+}
+
+/** Is the reader doing something that a change of step would interrupt? */
+function busy(now) {
+  const open = (s) => !$(s).hidden, on = document.activeElement;
+  return document.hidden || app.pressed || app.fingers > 0 || app.asking || (app.menu && app.menu.open) || open('#photoView') || open('#qView') || (open('#drawer') && !beside()) || open('#chapterCard') ||
+    (app.rest.what === 'next' && open('#settings')) ||      // they cover the text of the step. "Again" goes on: that is how a speed or a colour is tried
+    (on && on.matches('textarea, select, input:not([type="radio"], [type="checkbox"])')) || now - app.touched < (app.userCam ? 10000 : 3000);
+}
+
+function afterRest(now) {
+  const { what } = app.rest;
+  if (busy(now)) { app.rest.until = now + 1000; $('#next').classList.remove('waits'); return; }
+  setRest(null);
+  if (what === 'again') { playAgain(); showAuto(); return; }
+  const inText = $('#panelScroll').contains(document.activeElement);
+  nextStep();
+  if (inText && document.activeElement === document.body) $('#title').focus({ preventScroll: true });      // what had the focus went away with its step
+}
+
+/**
+ * The button over the picture, while steps play again or go on by themselves: "Pause" as long as anything moves or waits, "Go on" when
+ * all stands still.
+ */
+function showAuto() {
+  const b = $('#autoBtn');
+  const auto = !!whatNext() || (app.set.end === 'next' && !REVIEW && (app.playing || app.stopped));      // the last step can be paused too, but nothing comes after it
+  if (!auto) { putAway(b); return; }
+  const word = app.held && !app.playing ? 'Go on' : 'Pause';
+  b.hidden = false;
+  if (b.textContent !== word) b.textContent = word;
+}
+
+/** A button goes away. When the keyboard was on it, it goes to one that stays, not to the top of the page. */
+function putAway(b) {
+  const had = document.activeElement === b;
+  b.hidden = true;
+  if (had) focusQuietly($('#replay'));
+}
+
+/** "Pause": the step stands still where it is. "Go on": it takes up again, or what comes next comes now. */
+function pause(on) {
+  app.held = on;
+  if (on) {
+    app.stopped = app.playing;
+    if (app.playing) app.t = Math.max(app.t, 1e-6);      // not 0: that is a step that waits for its card (see held)
+    app.playing = false;
+    setRest(null);
+  } else if (!takeUp() && !app.playing) {
+    if (whatNext() === 'again') playAgain(); else nextStep();
+  }
+  showAuto();
+}
+/** A step that was stopped while it played goes on from there. -> was there one? */
+function takeUp() {
+  const was = app.stopped;
+  app.stopped = false;
+  if (was) playOn();
+  return was;
+}
+const playOn = () => { app.t0 = performance.now() - app.t * app.plan.steps[app.cur].timing.duration * 1000 / app.set.speed; app.playing = true; app.dirty = true; };
+
 function go(i, animate = true) {
   const n = app.plan.steps.length;
   i = Math.min(n - 1, Math.max(0, i));
   if (app.menu) app.menu.close();
+  keepPale();
   if (!REVIEW && i !== app.cur) $('#panelScroll').scrollTop = 0;      // a reader starts at the title; a reviewer stays at the buttons
   showCard(false);                                    // a chapter's opening card never outlives a change of step
   app.card = null;
-  const still = !animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const still = !animate || STILL.matches;
   app.from = viewOf(camera, controls ? controls.target : app.model.bounds.centre);   // glide from wherever the reader is looking
   app.glide = null;
   app.userCam = false;
-  $('#resetView').hidden = true;
+  putAway($('#resetView'));
   app.cur = i;
   app.t = still ? 1 : 0;
   app.t0 = performance.now();
   app.playing = !still;
-  if (SHOW_UI) showStep(i);
+  app.stopped = false;
+  if (SHOW_UI) { showStep(i); keepPlace(i); if (still) rest(); else setRest(null); showAuto(); }
   app.dirty = true;
 }
 
@@ -846,6 +1006,7 @@ function chapterView(chapterId) {
 
 function thumbnail(key, unitIdx, size = 168, lines = 0, view = null) {
   if (!unitIdx.length) return '';                       // nothing to show (a chapter of actions only): no picture, not an empty one
+  if (look.theme !== 'light') key += '|' + look.theme;
   if (view) key += '^' + [...view.dir.toArray(), ...view.up.toArray()].map((x) => x.toFixed(4)).join(',');
   if (app.thumbs.has(key)) return app.thumbs.get(key);
   const { model, pipe } = app;
@@ -859,6 +1020,7 @@ function thumbnail(key, unitIdx, size = 168, lines = 0, view = null) {
     u.node.matrix.copy(u.home); u.node.matrixWorldNeedsUpdate = true; u.atHome = true;
     for (const mesh of u.meshes) mesh.material.uniforms.uMix.value = 0;
     u.mix = 0;
+    setPale(u, 0);
     u.node.updateMatrixWorld(true);
     for (const mesh of u.meshes) {                      // corners of each mesh's own box: tight also for parts that sit at an angle
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
@@ -875,10 +1037,36 @@ function thumbnail(key, unitIdx, size = 168, lines = 0, view = null) {
   if (!view && unitIdx.length === 1) dir.transformDirection(model.units[unitIdx[0]].node.matrixWorld);
   const v = fitView(pts, dir, FOV, 1, 0.84, view ? view.up : null);
   applyView(thumbCam, v, v.target, v.dist * 0.9);
-  const url = pipe.thumbnail(model.scene, thumbCam, size, 0xffffff, lines);
+  const url = pipe.thumbnail(model.scene, thumbCam, size, inkNumbers(lines ? look.cover : look.picture), lines);
   app.thumbs.set(key, url);
   app.dirty = true;                                     // the scene was borrowed: put the step back
   return url;
+}
+
+/** Put a picture of parts into an <img>. It is drawn again when the page turns dark or light (redrawPictures). */
+function setPicture(img, draw) {
+  const url = draw();
+  img.redraw = draw;
+  img.drawnIn = look.theme;
+  if (url) img.src = url; else img.removeAttribute('src');
+  return url;
+}
+
+/** The page has turned dark or light: the pictures that are seen are drawn at once, the others bit by bit, so that nothing stands still. */
+function redrawPictures() {
+  const began = performance.now(), old = () => [...document.images].filter((img) => img.redraw && img.drawnIn !== look.theme);
+  for (const img of old()) {
+    const r = img.getBoundingClientRect();
+    if (r.width && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight) setPicture(img, img.redraw);
+  }
+  if (app.playing) app.t0 += performance.now() - began;
+  clearTimeout(app.later);
+  const some = () => {
+    const t = performance.now(), list = old();
+    while (list.length && performance.now() - t < 8) { const img = list.shift(); setPicture(img, img.redraw); }
+    if (list.length) app.later = setTimeout(some, 25);
+  };
+  app.later = setTimeout(some, 50);
 }
 
 // ------------------------------------------------------------------ page
@@ -910,7 +1098,7 @@ function partRow(row) {
   const img = el('img');
   img.alt = '';
   img.width = 56; img.height = 56;
-  img.src = thumbnail(row.key, row.sub ? row.units : [row.units[0]], 168, 0, row.sub ? chapterView(row.chapter) : null);
+  setPicture(img, () => thumbnail(row.key, row.sub ? row.units : [row.units[0]], 168, 0, row.sub ? chapterView(row.chapter) : null));
   const shown = rowName(row);
   const nm = el('span', 'nm', shown.name);
   if (shown.kind) nm.append(el('span', 'kd', shown.kind));
@@ -1231,7 +1419,7 @@ function openDrawer(on, focus = true) {
 }
 
 /** A step or a chapter was chosen in the contents: they close, unless they stand beside the picture. */
-function leaveDrawer() { if (!beside()) openDrawer(false); }
+function leaveDrawer() { if (!beside()) { openDrawer(false); showPanel(); } }      // the step that was asked for is seen, not the settings
 
 /** Something this tab remembers over a reload. value: undefined reads, null forgets. */
 function remember(name, value) {
@@ -1248,6 +1436,7 @@ function remember(name, value) {
 function showCard(on) {
   $('#chapterCard').hidden = !on;
   for (const s of ['#gl', '#stageLeft', '#stageBtns']) $(s).inert = on;
+  if (on) showPlace(-1); else $('#ccPic').redraw = null;      // an edit may change what the chapter built: drawn again when the card is opened
   if (on) $('#ccBox').scrollTop = $('#ccCols').scrollTop = 0;      // only what is shown can be scrolled
 }
 
@@ -1265,15 +1454,16 @@ function showChapterCard(chapterId) {
   setOptional($('#ccOptional'), cond);
   // the finished chapter: what is on the bench or on the machine after its last step
   const end = app.plan.steps[need.last];
-  const pic = thumbnail('chapter:' + chapterId, [...end.home, ...end.own], 420, 2.2, chapterView(chapterId));
-  $('#ccPic').hidden = !pic;
-  if (pic) $('#ccPic').src = pic; else $('#ccPic').removeAttribute('src');
+  $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('chapter:' + chapterId, [...end.home, ...end.own], 420, 2.2, chapterView(chapterId)));
   $('#ccPic').alt = `The finished chapter "${chapterTitle(chapterId)}"`;
   cardNeeds(need);
-  app.card = { chapter: chapterId, first: need.first };
+  app.card = { chapter: chapterId, first: need.first, under: coverUnder() };
   showCard(true);
   focusQuietly($('#ccGo'));
 }
+
+/** The opening cover, when it is up now: another card that lies on it gives way to it again. */
+const coverUnder = () => { const c = app.card; return !c ? null : c.cover && c.auto ? c : c.under || null; };
 
 /** The links of the project and how the manual is used: on the cover, and on the card behind the button "?". */
 const TOUCH = window.matchMedia('(pointer: coarse)').matches;
@@ -1292,13 +1482,16 @@ function cardHelp(on) {
   $('#ccTips').replaceChildren(...[
     `${TOUCH ? 'Tap' : 'Click'} any part in the 3D picture to see its name and the step it goes on in.`,
     TOUCH ? 'Turn the picture with one finger; zoom and move it with two.' : 'Drag to turn the picture, scroll to zoom, drag with the right button to move it.',
-    'Orange parts are new in this step.',
+    newPartsTip(),
     ...own,
     ...(app.doc.steps.some((s) => (s.pictures || []).length) ? [`${TOUCH ? 'Tap' : 'Click'} a photo to make it larger.`] : []),
-    TOUCH ? 'Replay plays the step again. The button at the top left opens the contents.' : 'Arrow keys: next step and back. Space: play the step again. M: contents.',
+    TOUCH ? 'Replay plays the step again. The button at the top left opens the contents.' : 'Arrow keys: next step and back. Space: play the step again. M: contents. S: settings.',
+    `The wheel at the top right has the settings: dark page, colours, text size, speed${whyNotAwake() ? '' : ', and a screen that stays on'}.`,
     'Every step has its own address: copy it to come back to the step, or to ask somebody about it.',
   ].map((t) => el('li', null, t)));
 }
+
+const newPartsTip = () => `${colourWord(app.set.parts) || 'Coloured'} parts are new in this step.`;
 
 /** The tips and the links once more, from any step. */
 function showHelp() {
@@ -1323,6 +1516,7 @@ function cardNeeds(need) {
   $('#ccPartsBox').hidden = need.rows.length === 0;     // a chapter of actions only (calibrate, check) needs no parts
   $('#ccCols').hidden = need.rows.length === 0 && need.tools.length === 0;
   $('#ccParts').replaceChildren(...need.rows.map(partRow));
+  $('#ccHave').hidden = true;
   $('#ccToolsBox').hidden = need.tools.length === 0;
   $('#ccTools').replaceChildren(...need.tools.map((t) => el('span', null, toolName(t))));
 }
@@ -1330,22 +1524,30 @@ function cardNeeds(need) {
 /** The name of the manual, when its steps file has one ("title"). A manual with a name opens with a cover. */
 const manualTitle = () => (app.doc && typeof app.doc.title === 'string' ? app.doc.title.trim() : '');
 
-/** The cover: what is built, and every part and tool it takes. auto: the manual was opened just now, "Start" goes on to the first chapter. */
-function showCover(auto) {
+/** The logo of the manual on its cover. "dark": a second file for a dark page; without one the logo stands on a light plate there. */
+function showLogo() {
+  const given = app.doc.logo || {}, img = $('#ccLogo');
+  const dark = look.theme === 'dark' && given.dark ? picturesOf({ pictures: [{ file: given.dark, text: given.text }] })[0] : null;
+  const logo = dark || picturesOf({ pictures: [given] })[0];
+  img.hidden = !logo;
+  img.classList.toggle('dark', !!dark);
+  if (logo) { img.alt = logo.text; img.src = logo.url; }
+}
+
+/** The cover: what is built, and every part and tool it takes. auto: the manual was opened just now, its big button leads to the first chapter,
+ * or to the step where this reader stopped; the other way is offered beside it. house: they asked for the beginning. */
+function showCover(auto, house = false) {
   const need = chapterNeeds(app.plan);
   const chapters = new Set(app.plan.steps.map((s) => s.src.chapter)).size;
   need.rows = [...need.rows.filter((r) => !HARDWARE.has(r.kind)), ...need.rows.filter((r) => HARDWARE.has(r.kind))];      // screws and inserts last
   $('#ccBox').classList.remove('help');
   $('#ccBox').classList.add('cover');
-  const logo = picturesOf({ pictures: [app.doc.logo] })[0];
-  $('#ccLogo').hidden = !logo;
-  if (logo) { $('#ccLogo').alt = logo.text; $('#ccLogo').src = logo.url; }
+  showLogo();
   $('#ccKicker').textContent = `Assembly manual \u00b7 ${need.steps} step${need.steps === 1 ? '' : 's'} \u00b7 ${chapters} chapter${chapters === 1 ? '' : 's'}`;
   $('#ccTitle').textContent = manualTitle();
   setOptional($('#ccOptional'), null);
-  const pic = thumbnail('cover', app.model.units.filter((u) => app.plan.firstStep[u.index] >= 0 && !app.plan.replaced.has(u.index)).map((u) => u.index), 760, 2.2);
-  $('#ccPic').hidden = !pic;
-  if (pic) $('#ccPic').src = pic; else $('#ccPic').removeAttribute('src');
+  const all = app.model.units.filter((u) => app.plan.firstStep[u.index] >= 0 && !app.plan.replaced.has(u.index)).map((u) => u.index);
+  $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('cover', all, 760, 2.2));
   $('#ccPic').alt = `${manualTitle()}, finished`;
   cardNeeds(need);
   cardHelp(true);
@@ -1356,11 +1558,19 @@ function showCover(auto) {
     const nm = $('#ccParts').children[k].querySelector('.nm'), kd = nm.querySelector('.kd'), text = n === r.units.length ? 'optional' : `${n} of them optional`;
     if (kd) kd.append(' \u00b7 ' + text); else nm.append(el('span', 'kd', text));
   });
-  $('#ccGo').textContent = auto ? 'Start' : 'Back to the steps';
-  if (auto) { app.playing = false; app.t = 0; app.dirty = true; }        // step 1 waits behind it, as behind the card of a chapter
-  app.card = { cover: true, chapter: '', first: 0, auto };
+  if (CARDS) tickList(need.rows);
+  const on = auto ? placeOf() : -1;                      // where this reader stopped: that is what they come back for
+  const to = on > 0 && !house ? on : 0, under = auto ? null : coverUnder();
+  $('#ccGo').textContent = to > 0 ? `Go on at step ${to + 1}` : auto ? 'Start' : under ? 'Back' : 'Back to the steps';
+  if (auto) {                                            // the step the big button leads to waits behind it, as behind the card of a chapter: "Next" and "Replay" beside it mean that step
+    if (app.cur !== to) { app.cur = to; app.from = stepView(to); showStep(to); }
+    app.playing = false; app.t = 0; app.dirty = true;
+    setRest(null);
+  }
+  app.card = { cover: true, chapter: '', first: to, auto, on: to, house, under };
   if (auto) history.replaceState(null, '', location.href.split('#')[0]);      // the address of the cover names no step: it opens with the cover again
   showCard(true);
+  showPlace(on, house);
   focusQuietly($('#ccGo'));
 }
 
@@ -1372,9 +1582,17 @@ function closeChapterCard(start) {
   showCard(false);
   const c = app.card;
   app.card = null;
-  if (start && c && c.cover && c.auto) { go(0); holdForCard(app.plan.steps[0].src.chapter); }
+  if (start && c && c.cover && c.auto) goOn(c.on);
   else if (start && c && !c.cover) go(c.first);
-  else if (held()) holdForCard(app.plan.steps[app.cur].src.chapter);      // opened from the contents it only closes, and the card it lay on comes back
+  else if (held()) { if (c && c.under) showCover(true, c.under.house); else holdForCard(app.plan.steps[app.cur].src.chapter); }      // opened from the contents it only closes, and the card it lay on comes back
+  else if (app.stopped && !app.held) takeUp();           // paused, and under the card the reader chose that nothing is paused any more
+}
+
+/** From the cover to step i. The first step of a chapter waits for the card of the chapter, as always. */
+function goOn(i) {
+  const S = app.plan.steps, { chapter } = S[i].src;
+  go(i);
+  if (CARDS && (i === 0 || S[i - 1].src.chapter !== chapter)) holdForCard(chapter);
 }
 
 /** Leave the reader's own orbit and glide back to the step's view. */
@@ -1382,7 +1600,7 @@ function resetView() {
   if (!app.userCam) return;
   app.glide = { from: viewOf(camera, controls.target), t0: performance.now() };
   app.userCam = false;
-  $('#resetView').hidden = true;
+  putAway($('#resetView'));
   app.dirty = true;
 }
 function stepFromHash() {
@@ -1405,8 +1623,8 @@ function nextStep() {
 }
 
 /** What a reader sees first: the cover, or the card of the first chapter when the manual has no name. */
-function opening() {
-  if (manualTitle()) showCover(true); else holdForCard(app.plan.steps[0].src.chapter);
+function opening(house = false) {
+  if (manualTitle()) showCover(true, house); else holdForCard(app.plan.steps[0].src.chapter);
 }
 
 /** The step waits at its start behind the opening card of its chapter. */
@@ -1416,6 +1634,7 @@ function holdForCard(chapter) {
   app.dirty = true;
   showChapterCard(chapter);
   if (app.card) app.card.auto = true;
+  setRest(null);                                         // also when the steps go on by themselves: this is where the parts are fetched
 }
 
 function toggleFullscreen() {
@@ -1433,9 +1652,11 @@ function wireUi() {
   $('#resetView').addEventListener('click', resetView);
   $('#manualState').addEventListener('click', () => openDrawer(true));
   $('#helpBtn').addEventListener('click', showHelp);
+  $('#setBtn').addEventListener('click', () => openSettings($('#settings').hidden));
+  $('#autoBtn').addEventListener('click', () => pause($('#autoBtn').textContent === 'Pause'));
   $('#hint').textContent = `${TOUCH ? 'Tap' : 'Click'} a part to see its name`;
-  $('#homeBtn').addEventListener('click', () => { go(0); if (CARDS) opening(); });
-  $('#ccGo').addEventListener('click', () => closeChapterCard(true));
+  $('#homeBtn').addEventListener('click', () => { go(0); if (CARDS) opening(true); });
+  $('#ccGo').addEventListener('click', () => { if (app.card && !app.card.help) showPanel(); closeChapterCard(true); });
   $('#pvClose').addEventListener('click', closePhoto);
   $('#stagePhoto').addEventListener('click', (e) => openPhoto(0, e.currentTarget));
   $('#stagePhoto img').addEventListener('error', (e) => {        // missing: the panel says so, and the view is the empty one
@@ -1476,7 +1697,9 @@ function wireUi() {
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
       return;
     }
-    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+    const field = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
+    if (field && !(['radio', 'checkbox'].includes(field.type) && e.key.length === 1 && e.key !== ' ') && !(field.type === 'checkbox' && e.key === 'Escape')) return;      // a tick box and a choice take no letters: those mean what they always mean
+    if (e.target.closest && e.target.closest('#settings') && ['PageDown', 'PageUp', 'Home', 'End', ' '].includes(e.key)) return;      // they scroll the settings
     if (e.ctrlKey || e.metaKey) {
       const key = e.key.toLowerCase();
       if (REVIEW && key === 's') { e.preventDefault(); save(); }
@@ -1486,6 +1709,8 @@ function wireUi() {
     }
     if (e.altKey) return;
     if (e.key === 'Escape' && !$('#drawer').hidden && !beside()) { openDrawer(false); e.preventDefault(); return; }      // the contents lie over everything, a card too
+    if (e.key === 'Escape' && !$('#settings').hidden) { openSettings(false); e.preventDefault(); return; }
+    if ((e.key === 's' || e.key === 'S') && ($('#drawer').hidden || beside())) { openSettings($('#settings').hidden); e.preventDefault(); return; }
     const onButton = ['BUTTON', 'A'].includes(e.target.tagName);
     if (!$('#chapterCard').hidden) {                     // the opening card of a chapter: Enter, Space, Escape or Next start the chapter
       if (e.key === 'Escape') { closeChapterCard(!!app.card.auto); e.preventDefault(); }       // a card opened from the contents just closes
@@ -1611,8 +1836,9 @@ function showReview(i, force = false) {
 
 /** Index the steps file again after it changed. keep: the step to stay on, { id, units }. -> its index */
 function replan(keep) {
+  applySettings();                                       // the file may say something new about the look
   app.plan = buildPlan(app.doc, app.model.units, app.model.parts.mates || []);
-  app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.callouts.clear();
+  app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.callouts.clear(); app.tight.clear();
   for (const k of [...app.thumbs.keys()]) if (k.startsWith('chapter:') || k.startsWith('picture:')) app.thumbs.delete(k);
   setReach();
   app.cur = sameStep(keep.id, keep.units);
@@ -1659,7 +1885,10 @@ function edit(e, { key = null, show = false, replay = false } = {}) {
   else app.past.push({ doc: app.doc, write: app.write, step: was.id, label: r.says[0], edit: e, key });
   app.future = [];
   app.doc = r.doc;
-  if (e.do === 'set') {                                  // the order and the parts are the same: only what the step says is new
+  if (e.do === 'look') {                                 // how the manual looks for its readers: no step is different
+    app.plan.doc = app.doc;
+    applySettings();
+  } else if (e.do === 'set') {                           // the order and the parts are the same: only what the step says is new
     app.plan.doc = app.doc;
     app.doc.steps.forEach((s, i) => { app.plan.steps[i].src = s; });
     const src = here();
@@ -1699,7 +1928,8 @@ function showWords(src) {
 
 /** The step on screen plays again; the owner's own view stays. */
 function playAgain() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { app.t = 1; return; }
+  if (STILL.matches) { app.t = 1; return; }
+  keepPale();
   app.from = viewOf(camera, controls.target);
   app.glide = null;
   app.t = 0;
@@ -2233,7 +2463,8 @@ async function loadQuestions(info = app.info) {
 function updateQ() {
   if (!app.q) return;
   const c = app.q.count();
-  $('#qBtn').textContent = `Questions ${c.answered}/${c.total}`;
+  $('#qBtn').replaceChildren(el('span', 'w', 'Questions '), `${c.answered}/${c.total}`);      // a small phone has no room for the word
+  $('#qBtn').setAttribute('aria-label', `Questions ${c.answered}/${c.total}`);
   const worse = app.q.worse().length;
   $('#qBtn').title = `${c.answered} of ${c.total} questions for you are answered` + (worse ? `; ${worse} answer${worse === 1 ? '' : 's'} made the plan worse` : '');
   $('#qBtn').classList.toggle('warn', worse > 0);
@@ -2245,6 +2476,7 @@ function openQ(q = null) {
   if (!app.q) return;
   app.qReturn = null;
   $('#qBack').hidden = true;
+  showPanel();
   $('#qView').hidden = false;
   app.q.render($('#qList'));
   updateQ();
@@ -2335,6 +2567,7 @@ function wireReview() {
   const hooks = {
     cur: () => app.cur, steps: () => app.doc.steps, plan: () => app.plan, model: app.em, go, edit, notice, remember, rowName, shownAs, fromWhere,
     picture: (units) => thumbnail('menu:' + units.join('.'), units),
+    showPanel,
     canTell: () => app.info.remarks === true,
     tell: (units, name) => app.rk.tell(units, name),
     send: async (op) => {
@@ -2353,7 +2586,252 @@ function wireReview() {
   WIDE.addEventListener('change', () => { if (!$('#drawer').hidden) openDrawer(true, false); });
 }
 
+// ------------------------------------------------------------------ settings (look.js: what there is and the sums, settings.js: the panel, bench.js: the screen that stays on)
+const DEVICE_DARK = window.matchMedia('(prefers-color-scheme: dark)');
+const BUTTON_FAMILY = Object.keys(lookOf({ ...START, theme: 'dark' }).css);
+const inkNumbers = (c) => ({ ground: NUMBER(c.ground), line: NUMBER(c.line), rim: NUMBER(c.rim), rimOut: c.rimOut, floor: c.floor });
+
+/**
+ * Put the settings on the page and on the 3D picture. A capture has none, not even those of the manual: pictures, PDF and video
+ * must not depend on what a browser remembers, and they are printed on white.
+ */
+function applySettings() {
+  const was = app.set, before = look;
+  app.set = CAPTURE ? START : settled(app.doc && app.doc.look, app.own);
+  look = lookOf(app.set, DEVICE_DARK.matches);
+  const root = document.documentElement;
+  root.dataset.theme = look.theme;
+  root.dataset.ground = look.ground;
+  for (const k of BUTTON_FAMILY) if (look.css[k]) root.style.setProperty(k, look.css[k]); else root.style.removeProperty(k);
+  root.style.setProperty('--text-size', String(app.set.text));
+  if (app.panel) app.panel.draw();
+  if (!app.pipe) return;
+  app.pipe.setInk(inkNumbers(look.scene));
+  app.pipe.setAccent(NUMBER(look.scene.parts));
+  sizeLabels();
+  if (JSON.stringify(look.scene) !== JSON.stringify(before.scene)) paintOverlay();
+  if (look.theme !== before.theme) {
+    redrawPictures();
+    if (!$('#ccLogo').hidden) showLogo();
+  }
+  if (app.set.speed !== was.speed && app.playing) playOn();      // from where it is: no jump
+  const tip = [...$('#ccTips').children].find((li) => li.textContent.endsWith(' parts are new in this step.'));
+  if (tip) tip.textContent = newPartsTip();
+  app.dirty = true;
+}
+
+/** The labels in the picture are as large as the text of the page, where they fit (see updateLabels). Not in a narrow picture. */
+function sizeLabels() {
+  const k = stage.clientWidth < 520 ? 1 : app.set.text;
+  app.tight.clear();
+  if (k === labelWant) return;
+  labelWant = k;
+  for (const t of labelTextures.values()) t.dispose();
+  labelTextures.clear();
+}
+
+/** The colours of the path lines, the labels and the rings. Labels and rings are painted: they are painted again when they are needed. */
+function paintOverlay() {
+  for (const m of [trailHalo, headHaloMat, callHalo]) m.color.set(look.scene.halo);
+  for (const m of [trailMat, headMat]) m.color.set(look.scene.trail);
+  callLine.color.set(look.scene.call);
+  for (const store of [labelTextures, ringMaps]) { for (const t of store.values()) t.dispose(); store.clear(); }
+}
+
+/** The reader has other settings from now on, chosen here or in another window. They are for all manuals of this address: nothing is left out because this one says the same. */
+function takeOwn(own) {
+  const was = app.set;
+  app.own = cleanLook(own);
+  applySettings();
+  app.awake.set(app.set.awake);
+  if (app.set.end !== was.end) {                         // it counts at once, also for a step that has played already
+    app.held = false;
+    setRest(null);
+    if (app.stopped && !$('#chapterCard').hidden) { /* it goes on when the card is closed, see closeChapterCard */ }
+    else if (!takeUp() && !app.playing && app.t >= 1) rest();
+  }
+  showAuto();
+}
+
+/** The reader has chosen something on this page: it is kept, and what can be seen of it comes at once. */
+function choose(own) {
+  if (CAPTURE) return;
+  const was = app.set;
+  takeOwn(own);
+  writeOwn(app.own);
+  if (!$('#chapterCard').hidden) return;
+  if (app.set.speed !== was.speed && !app.playing && !app.held && !STILL.matches && app.t >= 1 && app.plan.steps[app.cur].entries.length) { setRest(null); playAgain(); showAuto(); }
+}
+
+/** Do parts of this model have about this colour in the CAD? Only what shows: at least 1.5 parts in a hundred, by size. */
+function taken(hex) {
+  if (!app.model) return false;
+  if (!app.colours) {
+    const sizes = new Map(), c = new THREE.Color();
+    let all = 0;
+    for (const u of app.model.units) {
+      for (const mesh of u.meshes) {
+        if (!u.cable && !mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const { min, max } = u.cable ? { min: new THREE.Vector3(...u.box[0]), max: new THREE.Vector3(...u.box[1]) } : mesh.geometry.boundingBox;      // a cable that is not laid yet has no shape
+        const x = max.x - min.x, y = max.y - min.y, z = max.z - min.z, a = (x * y + y * z + z * x) / (u.cable ? u.meshes.length : 1);
+        const v = mesh.material.uniforms.uColor.value, k = '#' + c.setRGB(v.x, v.y, v.z).getHexString();
+        sizes.set(k, (sizes.get(k) || 0) + a);
+        all += a;
+      }
+    }
+    app.colours = [...sizes].map(([k, a]) => [k, a / Math.max(all, 1e-9)]);
+  }
+  return app.colours.reduce((n, [k, a]) => n + (apart(k, hex) < 0.08 ? a : 0), 0) > 0.015;
+}
+
+/** Something in the panel is wanted: the settings do not lie over it any longer. */
+function showPanel() { if (!$('#settings').hidden) openSettings(false, false); }
+
+function openSettings(on, focus = true) {
+  if (CAPTURE) return;
+  if (on) closeQ();                                      // the questions lie over the whole page
+  $('#settings').hidden = !on;
+  $('#panel').classList.toggle('set', on);
+  $('#setBtn').setAttribute('aria-expanded', String(on));
+  if (app.rest && app.rest.what === 'next') rest();      // the time to read the step begins when its text is seen again
+  if (!on) { if (focus) focusQuietly($('#setBtn')); return; }
+  app.panel.draw();
+  $('#settings').scrollTop = 0;
+  $('#setTitle').focus({ preventScroll: true });
+}
+
+function wireSettings() {
+  $('#setBtn').hidden = CAPTURE;
+  app.awake = new Awake(() => app.panel.draw());
+  app.panel = new SettingsPanel($('#settings'), {
+    now: () => app.set,
+    own: () => app.own,
+    take: choose,
+    change: (name, value) => choose({ ...app.own, [name]: value }),
+    close: () => openSettings(false),
+    why: { awake: whyNotAwake },
+    refused: () => app.awake.refused,
+    still: () => STILL.matches,
+    taken,
+    // review mode: the look becomes the manual's own, for everybody who has not chosen another one. The owner's own choice stays as it is: Undo gives it back
+    ...(REVIEW ? {
+      forAllOpen: () => { const manual = settled(app.doc.look, {}); return OF_A_MANUAL.some((k) => app.set[k] !== manual[k]); },
+      forAll: () => {
+        const mine = Object.fromEntries(OF_A_MANUAL.filter((k) => app.set[k] !== START[k]).map((k) => [k, app.set[k]]));
+        if (edit({ do: 'look', look: mine })) app.panel.draw();
+      },
+    } : {}),
+  });
+  app.awake.set(app.set.awake);
+  showAuto();
+  onOwnChanged(takeOwn);                                 // only taken, never written: two windows would answer each other for ever
+  DEVICE_DARK.addEventListener('change', applySettings);
+  STILL.addEventListener('change', () => { app.panel.draw(); showAuto(); });
+  const touch = () => { app.touched = performance.now(); app.awake.touch(); };
+  for (const what of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'wheel']) window.addEventListener(what, touch, { capture: true, passive: true });
+  window.addEventListener('pointerdown', () => { app.pressed = true; }, true);
+  for (const what of ['pointerup', 'pointercancel']) window.addEventListener(what, () => { app.pressed = false; }, true);
+  window.addEventListener('blur', (e) => { if (e.target === window) app.pressed = false; }, true);      // not when a button gives the focus to the picture
+  // a finger that scrolls: the browser reports it as a pointer that was let go, but it is still there
+  for (const what of ['touchstart', 'touchend', 'touchcancel']) window.addEventListener(what, (e) => { app.fingers = e.touches.length; app.touched = performance.now(); }, { capture: true, passive: true });
+  window.addEventListener('scroll', () => { app.touched = performance.now(); }, { capture: true, passive: true });
+  // no picture is drawn while the page is hidden (see frame): everything goes on where it was, from the picture that was seen last
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (app.rest) app.rest.left = app.rest.until - performance.now();
+      return;
+    }
+    if (app.playing) playOn();
+    if (app.rest) setRest(app.rest.what, Math.max(app.rest.what === 'next' ? 3000 : 0, app.rest.left ?? app.rest.ms));
+  });
+}
+
+// Where a reader stopped: the cover offers to go on there. Not in review mode, and not once the last step was reached.
+// Both belong to the address and the name of the manual: on this computer one address shows many manuals, one after the other.
+const where = () => new URL(STEPS_URL, location.href).pathname + ' ' + manualTitle();
+/** The step where this reader stopped, or -1. */
+function placeOf() {
+  const id = CARDS && manualTitle() ? place.read(where()) : null;
+  return id ? app.plan.steps.findIndex((s) => s.src.id === id) : -1;
+}
+function keepPlace(i) {
+  if (!CARDS || !manualTitle() || i < 1) return;         // step 1 is where everybody lands: it does not wipe out the place
+  if (app.placeAt === undefined) app.placeAt = placeOf();
+  if (i === app.awayAt) return;                          // the same step once more
+  app.awayAt = i;
+  if (app.placeAt > 0 && Math.abs(i - app.placeAt) > 2 && ++app.away < 3) return;      // a look at another step, or "Start" pressed out of habit: the third one there counts
+  app.away = 0;
+  app.placeAt = i < app.plan.steps.length - 1 ? i : -1;
+  place.write(where(), app.placeAt > 0 ? app.plan.steps[i].src.id : null);
+}
+
+/** The list of all parts as a list to lay them out by: a tick for what is there, kept in this browser. */
+function tickList(rows) {
+  const have = ticks.read(where()), boxes = [];
+  let before = null;                                     // the ticks that were just cleared: they can come back
+  const say = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    $('#ccHave').hidden = false;                         // always there: a line that comes with the first tick would push the list away under the finger
+    $('#ccHaveNone').hidden = n === 0 && !before;
+    $('#ccHaveText').textContent = n === 0 ? (before ? 'Nothing is ticked.' : 'Tick what you have on the bench.') : n === rows.length ? 'You have everything.' : `You have ${n} of ${rows.length}.`;
+    $('#ccHaveNone').textContent = before ? 'Bring my ticks back' : 'Clear all ticks';
+  };
+  const set = (k, on) => {
+    boxes[k].checked = on;
+    $('#ccParts').children[k].classList.toggle('have', on);
+    if (on) have.add(rows[k].key); else have.delete(rows[k].key);
+  };
+  rows.forEach((r, k) => {
+    const li = $('#ccParts').children[k], b = el('input');
+    b.type = 'checkbox';
+    b.setAttribute('aria-label', `${r.sub ? 1 : r.units.length} \u00d7 ${rowName(r).name}, I have it`);
+    if (!k) b.setAttribute('aria-describedby', 'ccTickHint');
+    b.tabIndex = k ? -1 : 0;                             // one stop for Tab, the arrow keys go through the list
+    b.addEventListener('keydown', (e) => {
+      const to = boxes[k + ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key] || 0)];
+      if (!to || to === b) return;
+      e.preventDefault();
+      b.tabIndex = -1; to.tabIndex = 0;
+      to.focus();
+    });
+    boxes.push(b);
+    li.append(b);
+    li.classList.add('tick');
+    set(k, have.has(r.key));
+    li.addEventListener('click', (e) => { before = null; set(k, e.target === b ? b.checked : !b.checked); ticks.write(where(), have); say(); });
+  });
+  $('#ccHaveNone').onclick = () => {
+    const back = before;
+    before = back ? null : new Set(have);
+    have.clear();
+    rows.forEach((r, k) => set(k, !!back && back.has(r.key)));
+    ticks.write(where(), have);
+    say();
+  };
+  say();
+}
+
+/** On the cover: where this reader stopped, and beside the big button the way it does not go: back to the beginning, or there. */
+function showPlace(i, house = false) {
+  $('#ccOnBox').hidden = $('#ccOn').hidden = i < 1;
+  if (i < 1) return;
+  $('#ccWas').textContent = `Step ${i + 1}: ${app.plan.steps[i].src.title || ''}`;
+  $('#ccOn').textContent = house ? `Go on at step ${i + 1}` : 'From the beginning';
+  $('#ccOn').onclick = () => { showPanel(); goOn(house ? i : 0); };
+}
+
 // ------------------------------------------------------------------ start
+/** How far the camera must see in step i: what stands on the bench for this step ("places") can be further away than anything of the model. */
+function reachOf(i) {
+  const s = app.plan.steps[i], b = app.model.bounds;
+  if (!s.poses) return app.clipRadius;
+  if (s.reach === undefined) {
+    s.reach = 0;
+    for (const x of s.poses.boxes) for (let c = 0; c < 8; c++) s.reach = Math.max(s.reach, vA.set(x[c & 1][0], x[c >> 1 & 1][1], x[c >> 2][2]).applyMatrix4(b.toWorld).distanceTo(b.centre) * 1.05);
+  }
+  return Math.max(app.clipRadius, s.reach);
+}
+
 /** The camera sees far enough for every part at its start offset. */
 function setReach() {
   let reach = 0;
@@ -2389,8 +2867,10 @@ async function start() {
 
   const pr = Math.min(window.devicePixelRatio || 1, 2);
   const ss = parseFloat(q.get('ss')) || (pr >= 2 ? 1.5 : 2);
-  const pipe = new Pipeline(canvas, { capture: CAPTURE, pixelRatio: pr, ss, accent: ACCENT, bg: STAGE_BG });
+  applySettings();
+  const pipe = new Pipeline(canvas, { capture: CAPTURE, pixelRatio: pr, ss, accent: NUMBER(look.scene.parts), ink: inkNumbers(look.scene) });
   app.pipe = pipe;
+  paintOverlay();
   const model = await loadModel(glbUrl.href, partsUrl.href, pipe.accent, (f) => { $('#loadingFill').style.width = Math.round(f * 100) + '%'; });
   addCables(model, doc, pipe.accent);
   app.model = model;
@@ -2408,6 +2888,7 @@ async function start() {
     const w = stage.clientWidth, h = stage.clientHeight;
     if (w < 2 || h < 2) return;
     pipe.setSize(w, h);
+    sizeLabels();
     camera.aspect = w / h;
     app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.callouts.clear();
     if (CAPTURE) { if (player.ready) update(); } else app.dirty = true;
@@ -2438,7 +2919,8 @@ async function start() {
     }
     buildToc();
     wireUi();
-    $('#nav').inert = $('#menuBtn').inert = false;        // until now they did nothing
+    wireSettings();
+    $('#nav').inert = $('#menuBtn').inert = $('#setBtn').inert = false;        // until now they did nothing
     if (REVIEW) wireReview();
   }
 
@@ -2471,13 +2953,14 @@ async function start() {
       if (typeof i === 'string') i = app.plan.steps.findIndex((s) => s.src.id === i);
       if (!(i >= 0 && i < app.plan.steps.length)) throw new Error('no such step');
       app.playing = false; app.userCam = false; app.from = null; app.glide = null;
+      if (app.pale) { app.pale.i = -1; app.pale.now = null; }      // nothing of what was seen before
       app.cur = i; app.t = Math.min(1, Math.max(0, t));
       if (SHOW_UI) showStep(i);
       update();
       if (app.dirty) { app.dirty = false; update(); }       // thumbnails borrowed the scene
       let visible = 0;
       for (const u of model.units) if (u.node.visible) visible++;
-      return { frame: pipe.frames, step: app.plan.steps[i].src.id, t: app.t, visible, moving: app.state.moving, trails: app.state.trails.length, ghosts: seeThrough(i, app.t).map((ui) => model.units[ui].id), rings: locatorOf(i).rings.length, share: locatorOf(i).share,
+      return { frame: pipe.frames, step: app.plan.steps[i].src.id, t: app.t, visible, pale: model.units.filter((u) => u.node.visible && u.pale > 0.5).length, moving: app.state.moving, trails: app.state.trails.length, ghosts: seeThrough(i, app.t).map((ui) => model.units[ui].id), rings: locatorOf(i).rings.length, share: locatorOf(i).share,
         named: calloutsOf(i).list.map((c) => c.text), labels: labelSprites.filter((x) => x.visible && x.material.opacity > 0.02).map(labelBox), cables: model.units.filter((u) => u.cable && u.node.visible).map((u) => ({ id: u.id, shown: u.grown, ends: cableEnds(u) })) };
     },
     steps: () => app.plan.steps.map((s, i) => ({ index: i, id: s.src.id, chapter: s.src.chapter, chapterTitle: chapterTitle(s.src.chapter), title: s.src.title || '', status: s.src.status || 'proposed', flags: (s.src.flags || []).length, serious: seriousFlags(s.src).length, units: s.own.length, shows: s.names.map((g) => g.text), optional: chapterOptional(s.src.chapter) !== null, words: readingWords(s.src), ...s.timing })),
@@ -2501,7 +2984,7 @@ async function start() {
       const ctx = cv.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(canvas, 0, 0, w, h);
       const d = ctx.getImageData(0, 0, w, h).data;
-      const bg = [(STAGE_BG >> 16) & 255, (STAGE_BG >> 8) & 255, STAGE_BG & 255];
+      const g = NUMBER(look.scene.ground), bg = [(g >> 16) & 255, (g >> 8) & 255, g & 255];
       let n = 0;
       for (let k = 0; k < d.length; k += 4) if (Math.abs(d[k] - bg[0]) + Math.abs(d[k + 1] - bg[1]) + Math.abs(d[k + 2] - bg[2]) > 12) n++;
       return n / (w * h);
@@ -2570,6 +3053,8 @@ async function start() {
     /** Forget the part and chapter pictures made so far, so that the next call draws them again (tools draw twice and compare). */
     forget() { app.thumbs.clear(); },
     go,
+    /** The settings that count now, and what they make of the page. For the tests. */
+    settings: () => ({ ...app.set, own: { ...app.own }, look: { theme: look.theme, ground: look.ground, scene: { ...look.scene } }, rest: app.rest && app.rest.what, held: app.held }),
     /** Review mode, for tests: make an edit (see edit.js) as the page does; the document as it would be saved; undo and redo. */
     edit: (e, opt) => { const r = edit(e, opt); return r && { says: r.says, look: r.look, changed: r.changed, go: r.go }; },
     undo, redo,
@@ -2579,7 +3064,7 @@ async function start() {
     unitAt(x, y) { const ui = pipe.pick(x, y); return ui >= 0 && model.units[ui] ? model.units[ui].id : null; },
     /** How a part stands now against its place in the CAD: the 16 numbers of the move, column after column, in CAD axes and mm. */
     moved(id) { const u = model.byId.get(id); return u.node.matrix.clone().multiply(u.home.clone().invert()).toArray(); },
-    state: () => ({ step: app.cur, id: app.plan.steps[app.cur].src.id, t: app.t, playing: app.playing, userCam: app.userCam, changed: app.changed, canSave: app.canSave, card: app.card ? app.card.chapter : null }),
+    state: () => ({ step: app.cur, id: app.plan.steps[app.cur].src.id, t: app.t, playing: app.playing, userCam: app.userCam, changed: app.changed, canSave: app.canSave, card: app.card ? app.card.chapter : null, pale: app.model.units.filter((u) => u.node.visible && u.pale > 0.5).length }),
     ready: true,
   });
 }

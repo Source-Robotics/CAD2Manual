@@ -232,9 +232,11 @@ if (only.includes('page')) {
     page = await open({ width: 1440, height: 900 });
     await parts();
     await page.click('#ccGo');
+    const biggest = await text(page, '#ccGo');
+    await page.click('#ccGo');
     const first = await st(page);
     await page.click('#ccGo');
-    ok('opened over the first cover, they lead to the card of the first chapter, and that to a step that plays', first.card === 'base' && first.step === 0 && (await st(page)).card === null && (await st(page)).playing, JSON.stringify(first));
+    ok('opened over the first cover, they lead back to it, it to the card of the first chapter, and that to a step that plays', biggest === 'Start' && first.card === 'base' && first.step === 0 && (await st(page)).card === null && (await st(page)).playing, JSON.stringify(first));
     const mod = doc.steps.findIndex((s) => s.chapter === 'motor-module'), toMod = async () => { await page.evaluate((i) => window.__player.go(i - 1), mod); await page.click('#next'); };
     await toMod();
     await parts();

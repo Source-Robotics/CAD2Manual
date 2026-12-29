@@ -393,10 +393,10 @@ def links():
 
 @case
 def name_and_logo_stay():
-    """The name of the manual and its logo are the owner's: planning again keeps them, and they change nothing else."""
+    """The name of the manual, its logo and its look are the owner's: planning again keeps them, and they change nothing else."""
     p = planned("named", *slide(), rules=[SLIDER, SLIDER2, RAIL])
     path = os.path.join(o.SCRATCH, "named", "steps.json")
-    said = {"title": "Slide", "logo": {"file": "pictures/logo.svg", "text": "The firm"}}
+    said = {"title": "Slide", "logo": {"file": "pictures/logo.svg", "text": "The firm"}, "look": {"theme": "dark"}}
     o.jsave(path, dict(p.doc, **said))
     q = planned("named", rules=[SLIDER, SLIDER2, RAIL, {"rule": "step", "part": "base-1", "note": "Heavy."}])
     need({k: q.doc.get(k) for k in said} == said and q.steps[q.at("base-1")]["notes"], q.doc.keys())

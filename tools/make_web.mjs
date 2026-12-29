@@ -7,6 +7,9 @@
 //     --title <text>     the manual's name: on the cover, in the bar and on the browser's tab   (default: "title" of the
 //                        steps file; without a name the manual opens with its first chapter, not with a cover)
 //     --logo <file>      a logo for the cover: png, jpg, webp or svg                       (default: "logo" of the steps file)
+//     --logo-dark <file> the same logo in a light colour with a transparent background,
+//                        for the dark page                                                (default: "dark" of that logo; without
+//                        one the logo stands on a light plate there)
 //     --logo-text <text> what the logo says, for readers who cannot see it                (default: "text" of that logo)
 //     --final            show no "proposal" marks and no open doubts, whatever the steps file says
 //     --serve <port>     then hand the folder out on this computer, to look at it (0 = any free port); Ctrl+C ends it
@@ -28,6 +31,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildPlayer, createServer, listen, started } from '../player/serve.mjs';
 import { linksOf, manualState, seriousFlags } from '../player/src/plan.js';
+import { OF_A_MANUAL, cleanLook, lookProblems } from '../player/src/look.js';
 import { pictureData } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +52,8 @@ export function readerSteps(doc, { final = false, title = '', logo = null } = {}
     return r;
   });
   const out = { version: doc.version, ...(title ? { title } : {}), ...(logo ? { logo } : {}), model: 'model/model.glb' };
+  const look = cleanLook(doc.look, OF_A_MANUAL);
+  if (Object.keys(look).length) out.look = look;
   const tips = isObject(doc.cover) && Array.isArray(doc.cover.tips) ? doc.cover.tips : [], links = isObject(doc.cover) ? linksOf(doc.cover).map((x) => pick(x, ['url', 'text'])) : [];
   if (tips.length || links.length) out.cover = { ...(links.length ? { links } : {}), ...(tips.length ? { tips } : {}) };
   return { ...out, ...pick(doc, ['names']), chapters: (doc.chapters || []).map((c) => pick(c, ['id', 'title', 'context', 'result', 'optional'])), steps,
@@ -123,7 +129,7 @@ function wordsIn(json) {
 }
 
 /** Make the folder. -> { out, files, bytes, packed, notes }. Throws one sentence when it cannot. */
-export function makeWeb({ data, steps = 'steps.json', out = null, title = '', logo = '', logoText = '', final = false, dist = path.join(here, '..', 'player', 'dist') }) {
+export function makeWeb({ data, steps = 'steps.json', out = null, title = '', logo = '', logoDark = '', logoText = '', final = false, dist = path.join(here, '..', 'player', 'dist') }) {
   const stop = (text) => { throw new Error(text); };
   data = path.resolve(data);
   const stepsPath = path.resolve(data, steps);
@@ -149,7 +155,7 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
     let was = null, ours = false;
     try { was = JSON.parse(fs.readFileSync(path.join(out, 'data', 'steps.json'), 'utf8')); } catch { /* a run that was broken off */ }
     try { ours = fs.readFileSync(path.join(out, 'player.js'), 'latin1').startsWith('/*! CAD2Manual'); } catch { /* not made here */ }
-    const shown = [...(was && Array.isArray(was.steps) ? was.steps : []).flatMap((s) => (s && s.pictures) || []), was && was.logo].filter((p) => p && p.file).map((p) => path.posix.normalize('data/' + p.file));
+    const shown = [...(was && Array.isArray(was.steps) ? was.steps : []).flatMap((s) => (s && s.pictures) || []), was && was.logo, was && was.logo && { file: was.logo.dark }].filter((p) => p && p.file).map((p) => path.posix.normalize('data/' + p.file));
     const whole = isObject(was) && ('questions' in was || 'answers' in was);      // the steps file of a work folder, not the one for readers
     const made = new Set([...PAGE, ...(whole ? [] : ['data/steps.json']), 'data/model/model.glb', 'data/model/parts.json', ...shown].map((f) => f.toLowerCase()));
     const there = [];                                // every file; a link counts as a file, whatever it leads to
@@ -176,26 +182,33 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
   const where = (bytes, what) => { if (saysWhere(bytes)) notes.push(`${what} says where it was taken (GPS). Save it again without that before you put it online`); };
   let mark = null;
   if (!logo && doc.logo) {                          // the one the steps file names: a photo of the work folder, as those of the steps are
-    const file = isObject(doc.logo) && typeof doc.logo.file === 'string' ? doc.logo.file : '';
-    if (!file.startsWith('pictures/') || !path.resolve(home, file).startsWith(path.join(home, 'pictures') + path.sep)) stop('"logo" of the steps file has to be { "file": "pictures/<name>", "text": "..." }: a file in the folder pictures/ of the work folder');
-    logo = path.resolve(home, file);
+    const mine = (file) => {
+      if (typeof file !== 'string' || !file.startsWith('pictures/') || !path.resolve(home, file).startsWith(path.join(home, 'pictures') + path.sep)) stop('"logo" of the steps file has to be { "file": "pictures/<name>", "text": "..." }: a file in the folder pictures/ of the work folder. The same goes for "dark"');
+      return path.resolve(home, file);
+    };
+    logo = mine(isObject(doc.logo) ? doc.logo.file : '');
+    if (!logoDark && doc.logo.dark !== undefined) logoDark = mine(doc.logo.dark);
     logoText = logoText || doc.logo.text;
   }
-  if (logo) {
-    const type = path.extname(logo).toLowerCase();
+  const takeLogo = (from, to) => {                  // -> its name in the folder
+    const type = path.extname(from).toLowerCase();
     let bytes = null;
-    if (['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(type)) { try { bytes = fs.readFileSync(path.resolve(logo)); } catch { /* said below */ } }
-    if (!bytes) stop(`the logo ${logo} cannot be read: it has to be a png, jpg, webp or svg file`);
-    if (!name) stop('a logo stands on the cover, and only a manual with a name has one: add --title');
-    mark = { file: 'pictures/logo' + type, text: String(logoText || '') };
+    if (['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(type)) { try { bytes = fs.readFileSync(path.resolve(from)); } catch { /* said below */ } }
+    if (!bytes) stop(`the logo ${from} cannot be read: it has to be a png, jpg, webp or svg file`);
     where(bytes, 'the logo');
-    files.set('data/' + mark.file, bytes);
+    files.set('data/' + to + type, bytes);
+    return to + type;
+  };
+  if (logoDark && !logo) stop('a logo for the dark page needs one for the light page too: add --logo');
+  if (logo) {
+    if (!name) stop('a logo stands on the cover, and only a manual with a name has one: add --title');
+    mark = { file: takeLogo(logo, 'pictures/logo'), text: String(logoText || ''), ...(logoDark ? { dark: takeLogo(logoDark, 'pictures/logo-dark') } : {}) };
   }
   for (const s of doc.steps) {
     for (const p of Array.isArray(s.pictures) ? s.pictures : []) {
       if (!p || typeof p.file !== 'string') continue;
       if (!p.file.startsWith('pictures/')) stop(`step ${s.id} shows "${p.file}": a photo has to be in the folder pictures/ of the work folder`);
-      if (mark && path.posix.normalize(p.file).toLowerCase() === mark.file) stop(`the photo "${p.file}" has the name the logo gets: call it something else`);
+      if (mark && [mark.file, mark.dark].includes(path.posix.normalize(p.file).toLowerCase())) stop(`the photo "${p.file}" has the name the logo gets: call it something else`);
       if (files.has('data/' + p.file)) continue;
       pictureData(stepsPath, p.file);               // refuses what is missing, elsewhere, or no picture inside
       const bytes = fs.readFileSync(path.resolve(home, p.file));
@@ -203,13 +216,20 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
       files.set('data/' + p.file, bytes);
     }
   }
+  for (const text of lookProblems(doc.look)) notes.push(`${text}: it is left out`);
+  const look = cleanLook(doc.look, OF_A_MANUAL), ground = look.ground === 'page' ? undefined : look.ground;
+  if (look.theme || ground) {                       // the page is dark from its first moment, not only when the steps file has come
+    const page = files.get('index.html').toString('utf8'), top = '<html lang="en">';
+    if (!page.includes(top)) stop('index.html of the page does not start the way it should');
+    files.set('index.html', Buffer.from(page.replace(top, `<html lang="en"${look.theme ? ` data-theme="${look.theme}"` : ''}${ground ? ` data-ground="${ground}"` : ''}>`)));
+  }
   const state = manualState(doc);
   if (!final && state.proposed) notes.push(`${state.proposed} of ${state.total} steps are not approved: the page says "proposal". With --final it does not`);
   if (final && state.doubts) notes.push(`${state.doubts} step(s) still have an open doubt, which --final hides: ${doc.steps.map((s, i) => [s, i + 1]).filter(([s]) => s.status !== 'approved' && seriousFlags(s).length).map(([, n]) => n).join(', ')}`);
   files.set('data/steps.json', Buffer.from(JSON.stringify(readerSteps(doc, { final, title: name, logo: mark }))));
   files.set('data/model/parts.json', Buffer.from(JSON.stringify(readerParts(parts))));
   files.set('data/model/model.glb', readerModel(fs.readFileSync(glb)));
-  for (const f of ['data/steps.json', 'data/model/parts.json', ...(mark && mark.file.endsWith('.svg') ? ['data/' + mark.file] : [])]) {
+  for (const f of ['data/steps.json', 'data/model/parts.json', ...(mark ? [mark.file, mark.dark] : []).filter((f) => f && f.endsWith('.svg')).map((f) => 'data/' + f)]) {
     const text = files.get(f).toString('utf8');
     for (const hit of places(f.endsWith('.json') ? wordsIn(text) : text)) notes.push(`${f} names a place on a computer: ${hit}`);
   }
@@ -226,7 +246,7 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
 
 if (started(import.meta.url)) {
   const die = (text) => { console.error('make_web: ' + text); process.exit(1); };
-  const VALUE = ['data', 'steps', 'out', 'title', 'logo', 'logo-text', 'serve'], FLAG = ['final', 'help'];
+  const VALUE = ['data', 'steps', 'out', 'title', 'logo', 'logo-dark', 'logo-text', 'serve'], FLAG = ['final', 'help'];
   const o = {};
   for (let i = 2; i < process.argv.length; i++) {
     const a = process.argv[i], n = a.startsWith('--') ? a.slice(2) : '';
@@ -245,7 +265,7 @@ if (started(import.meta.url)) {
   const why = buildPlayer((m) => console.log('make_web: ' + m));
   if (why) die(why);
   let r;
-  try { r = makeWeb({ data: o.data, steps: o.steps, out: o.out, title: o.title, logo: o.logo, logoText: o['logo-text'], final: !!o.final }); } catch (e) { die(e.message); }
+  try { r = makeWeb({ data: o.data, steps: o.steps, out: o.out, title: o.title, logo: o.logo, logoDark: o['logo-dark'], logoText: o['logo-text'], final: !!o.final }); } catch (e) { die(e.message); }
   const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
   console.log(`make_web: ${r.title || 'manual without a name'}, ${r.steps} steps: ${r.files.length} files, ${mb(r.bytes)}, in ${r.out}`);
   console.log(`make_web: a reader loads about ${mb(r.first)} before the first step (packed, as web servers send it); photos come with their steps`);

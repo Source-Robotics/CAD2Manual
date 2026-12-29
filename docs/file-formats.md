@@ -71,9 +71,23 @@ page, the video, the PDF and the pictures.
 | Field | Meaning |
 |---|---|
 | `title` | only when you write it: the name of the manual. The page then opens with a cover, and the PDF and the video use the name on theirs. `--title` of a tool goes before it |
-| `logo` | only when you write it, and only with a `title`: a logo for the cover of the page, as `{ "file": "pictures/logo.svg", "text": "My company" }`. A PNG, JPG, WebP or SVG file; `text` says what it shows, for readers who cannot see it |
+| `logo` | only when you write it, and only with a `title`: a logo for the cover of the page, as `{ "file": "pictures/logo.svg", "text": "My company" }`. A PNG, JPG, WebP or SVG file; `text` says what it shows, for readers who cannot see it. `dark`: the same logo in a light colour with a transparent background, for the dark page; without one the logo stands on a light plate there |
+| `look` | only when you write it, or press "Use this look for every reader" in the review: what the manual looks like for a reader who has chosen nothing, for example `{ "theme": "dark", "buttons": "#37c6a5" }` |
 
-The planner knows neither of the two. It keeps them when you plan again, except with `--fresh`.
+The planner knows none of the three. It keeps them when you plan again, except with `--fresh`.
+
+`look` can have:
+
+| Setting | Values |
+|---|---|
+| `theme` | `light` (when nothing is said), `dark`, or `auto`: as the reader's device is set |
+| `ground` | behind the 3D picture: `page` (as the page is), `light`, `dark` |
+| `buttons` | the colour of buttons, lines and links, such as `"#f26b1d"`. The page chooses black or white writing for it |
+| `parts` | the colour of the parts that are new in a step, and of their path lines. Take a bright one: a grey looks like a part of metal |
+| `text` | size of the text: `1`, `1.15`, `1.3` |
+| `speed` | how fast a step plays: `0.5`, `1`, `1.5`, `2` |
+
+Pictures, video and PDF do not follow it: they stay light, with orange parts.
 
 Two more come from your rules:
 

@@ -26,7 +26,11 @@ precision highp float;
 in vec3 vN;
 uniform vec3 uColor;    // linear base colour
 uniform vec3 uAccent;   // linear accent colour
+uniform float uFloor;   // how light a black part is at least (linear)
 uniform float uMix;     // 0 = CAD colour, 1 = accent
+uniform float uPale;    // 0 = as it is, 1 = washed out: nearly the colour of the ground, and soft lines (see INK_FS)
+uniform vec3 uGround;   // the ground (sRGB)
+uniform float uWash;    // how far towards the ground
 uniform vec3 uId;       // id low byte, id high byte, weight of inner lines (all 0..1)
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out vec4 oNormal;
@@ -39,13 +43,15 @@ void main() {
   vec3 n = normalize(vN);
   if (!gl_FrontFacing) n = -n;
   // black CAD colours are lifted a little so that shading and ink lines stay readable on them
-  vec3 base = mix(max(uColor, vec3(0.018)), uAccent, uMix);
+  vec3 base = max(uColor, vec3(0.018));
+  base = mix(base + max(0.0, uFloor - max(base.r, max(base.g, base.b))), uAccent, uMix);      // lighter, but of the same colour: a dark red stays red
   // a light fixed to the camera, upper left; three soft bands instead of a smooth ramp
   float d = dot(n, normalize(vec3(-0.42, 0.62, 0.66))) * 0.5 + 0.5;
   float tone = 0.50 + 0.26 * smoothstep(0.30, 0.42, d) + 0.24 * smoothstep(0.62, 0.74, d);
   vec3 col = base * tone;
   col += (1.0 - col) * 0.10 * smoothstep(0.93, 0.97, d);
-  oColor = vec4(toSRGB(col), 1.0);
+  float pale = uPale * (1.0 - uMix);
+  oColor = vec4(mix(toSRGB(col), uGround, uWash * pale), 1.0 - pale);
   oNormal = vec4(n * 0.5 + 0.5, 1.0);
   oId = vec4(uId, 1.0);
 }`;
@@ -74,7 +80,10 @@ uniform float uFar;
 uniform float uWOut;    // outline half width, texels
 uniform float uWIn;     // inner line half width, texels
 uniform vec3 uBg;
-uniform vec3 uLine;
+uniform vec3 uLine;   // between two units, and inside a unit
+uniform vec3 uRim;    // where a unit ends at the ground: on a dark ground a light line, or a black part would have no edge
+uniform float uRimOut; // 0: that line lies half on the unit, like every other. Else it lies on the ground alone, this many times as wide: a light line
+                       // would take the colour from a thin red wire
 out vec4 oCol;
 
 float viewZ(vec2 uv) {
@@ -94,10 +103,19 @@ void main() {
   vec3 pc = viewPos(vUv, zc);
   float foot = zc * uTan.y * 2.0 * uTexel.y * uWIn;   // size of the inner tap offset at this depth
   float outline = 0.0;
+  float rim = 0.0;
+  float between = 0.0;
+  float pale = solid ? 1.0 - texture(tColor, vUv).a : 1.0;      // a point of the ground takes it from the units beside it
+  float reach = uWOut * (!solid && uRimOut > 0.0 ? uRimOut : 1.0);
   float inner = 0.0;
   for (int k = 0; k < 8; k++) {
     vec2 d = DIRS[k] * uTexel;
-    if (!sameUnit(texture(tId, vUv + d * uWOut), idc)) outline = 1.0;
+    vec4 ido = texture(tId, vUv + d * reach);
+    if (!sameUnit(ido, idc)) {
+      outline = 1.0;
+      if (!solid || ido.a < 0.5) rim = 1.0; else between = 1.0;
+      if (!solid) pale = min(pale, 1.0 - texture(tColor, vUv + d * reach).a);
+    }
     if (solid) {
       vec2 uvi = vUv + d * uWIn;
       if (sameUnit(texture(tId, uvi), idc)) {
@@ -108,11 +126,14 @@ void main() {
       }
     }
   }
+  if (uRimOut > 0.0 && solid) { outline = between; rim = 0.0; }
   vec3 col = solid ? texture(tColor, vUv).rgb : uBg;
   float ink = max(outline, inner * idc.b);
   // on very dark surfaces a dark line disappears: draw inner lines lighter there
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
-  vec3 line = mix(uLine, vec3(0.46), (1.0 - outline) * smoothstep(0.26, 0.14, lum));
+  vec3 line = mix(mix(uLine, vec3(0.46), (1.0 - outline) * smoothstep(0.26, 0.14, lum)), uRim, rim);
+  // soft lines on what is pale. The light edge on a dark ground stays: it is all that shows a black part there
+  if (outline + inner > 0.0) ink *= 1.0 - pale * (rim > 0.0 && uRimOut > 0.0 ? 0.3 : 0.6);
   oCol = vec4(mix(col, line, ink), 1.0);
 }`;
 
@@ -151,7 +172,12 @@ void main() {
   oCol = vec4(col, 1.0);
 }`;
 
+/** The colours a picture is drawn with, from numbers such as 0xeef0f2: ground, line between parts, rim where a part ends at the ground; rimOut and floor see uRimOut and uFloor. */
+const inkOf = ({ ground = 0xeef0f2, line = 0x1a1d21, rim = line, rimOut = 1.5, floor = 0.018 }) => ({ ground: srgbHex(ground), line: srgbHex(line), rim: srgbHex(rim), rimOut: rim === line ? 0 : rimOut, floor });
 const srgbHex = (hex) => { const c = new THREE.Color(); c.setHex(hex, THREE.LinearSRGBColorSpace); return new THREE.Vector3(c.r, c.g, c.b); };
+
+// one uniform each for the materials of all units: set for every picture that is drawn
+const FLOOR = { value: 0.018 }, GROUND = { value: new THREE.Vector3() }, WASH = { value: 0 };
 
 /** Material for one mesh of one unit. Every instance shares one GL program. */
 export function unitMaterial(linearColor, unitIndex, innerWeight, accent) {
@@ -164,7 +190,11 @@ export function unitMaterial(linearColor, unitIndex, innerWeight, accent) {
     uniforms: {
       uColor: { value: new THREE.Vector3(linearColor.r, linearColor.g, linearColor.b) },
       uAccent: { value: accent },
+      uFloor: FLOOR,
       uMix: { value: 0 },
+      uPale: { value: 0 },
+      uGround: GROUND,
+      uWash: WASH,
       uId: { value: new THREE.Vector3((id & 255) / 255, (id >> 8) / 255, innerWeight) },
     },
   });
@@ -198,10 +228,11 @@ class Buffers {
 export class Pipeline {
   /**
    * opts: capture (keep the drawing buffer readable), pixelRatio, ss (supersampling per axis),
-   * bg, line (sRGB hex), outlinePx, innerPx (line widths in CSS pixels)
+   * ink (see setInk), outlinePx, innerPx (line widths in CSS pixels)
    */
   constructor(canvas, opts = {}) {
-    this.opts = { bg: 0xeef0f2, line: 0x1a1d21, outlinePx: 1.5, innerPx: 1.0, ...opts };
+    this.opts = { outlinePx: 1.5, innerPx: 1.0, ...opts };
+    this.setInk(opts.ink || {});
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: true, alpha: false, powerPreference: 'high-performance',
       preserveDrawingBuffer: !!opts.capture,
@@ -226,7 +257,7 @@ export class Pipeline {
     this.ink = raw(INK_FS, {
       tColor: { value: null }, tNormal: { value: null }, tId: { value: null }, tDepth: { value: null },
       uTexel: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2() }, uNear: { value: 0.1 }, uFar: { value: 10 },
-      uWOut: { value: 1 }, uWIn: { value: 1 }, uBg: { value: srgbHex(this.opts.bg) }, uLine: { value: srgbHex(this.opts.line) },
+      uWOut: { value: 1 }, uWIn: { value: 1 }, uBg: { value: new THREE.Vector3() }, uLine: { value: new THREE.Vector3() }, uRim: { value: new THREE.Vector3() }, uRimOut: { value: 0 },
     });
     this.blit = raw(BLIT_FS, {
       tA: { value: null }, tB: { value: null }, tC: { value: null }, uFade: { value: 0 }, uFadeC: { value: 0 }, uOutTexel: { value: new THREE.Vector2() }, uN: { value: 2 },
@@ -241,6 +272,9 @@ export class Pipeline {
     const c = new THREE.Color(hex);              // hex is sRGB; Color stores linear
     this.accent.set(c.r, c.g, c.b);
   }
+
+  /** The ground and the lines of the 3D picture from now on: { ground, line, rim } as numbers (0xeef0f2), floor. */
+  setInk(colours) { this.inks = inkOf(colours); }
 
   setSize(cssW, cssH) {
     const r = this.renderer;
@@ -257,7 +291,7 @@ export class Pipeline {
   }
 
   // one geometry pass and one ink pass into `to`
-  _layer(scene, camera, buf, to, pxScale, bg) {
+  _layer(scene, camera, buf, to, pxScale, inks) {
     const r = this.renderer;
     r.setRenderTarget(buf.g);
     r.setClearColor(0x000000, 0);
@@ -275,35 +309,41 @@ export class Pipeline {
     u.uFar.value = camera.far;
     u.uWOut.value = Math.max(0.5, this.opts.outlinePx * pxScale / 2);
     u.uWIn.value = Math.max(0.5, this.opts.innerPx * pxScale / 2);
-    u.uBg.value.copy(bg);
+    u.uBg.value.copy(inks.ground);
+    u.uLine.value.copy(inks.line);
+    u.uRim.value.copy(inks.rim);
+    u.uRimOut.value = inks.rimOut;
     this.fsMesh.material = this.ink;
     r.setRenderTarget(to);
     r.render(this.fsScene, this.fsCam);
   }
 
-  _draw(scene, camera, buf, out, outW, outH, pxScale, fade, bg) {
+  _draw(scene, camera, buf, out, outW, outH, pxScale, fade, inks) {
     const r = this.renderer;
     const b = this.blit.uniforms;
+    FLOOR.value = inks.floor;
+    GROUND.value.copy(inks.ground);
+    WASH.value = inks.rimOut ? 0.45 : 0.62;      // less on a dark ground: what is black there is near to it anyway
     b.tC.value = null;
     b.uFadeC.value = 0;
     if (fade && fade.alpha > 0.001 && fade.alpha < 0.999) {
       fade.show(false);
-      this._layer(scene, camera, buf, buf.a, pxScale, bg);
+      this._layer(scene, camera, buf, buf.a, pxScale, inks);
       fade.show(true);
       const other = fade.other && fade.other.weight > 0.001 ? fade.other : null;
       if (other) {                                   // a second group of units on its way out or in: its own picture
         other.show(false);
-        this._layer(scene, camera, buf, buf.thirdTarget(), pxScale, bg);
+        this._layer(scene, camera, buf, buf.thirdTarget(), pxScale, inks);
         other.show(true);
         b.tC.value = buf.thirdTarget().texture;
         b.uFadeC.value = Math.min(other.weight, 1 - fade.alpha);
       }
-      this._layer(scene, camera, buf, buf.fadeTarget(), pxScale, bg);
+      this._layer(scene, camera, buf, buf.fadeTarget(), pxScale, inks);
       b.tB.value = buf.fadeTarget().texture;
       b.uFade.value = fade.alpha;
     } else {
       if (fade) fade.show(fade.alpha >= 0.999);
-      this._layer(scene, camera, buf, buf.a, pxScale, bg);
+      this._layer(scene, camera, buf, buf.a, pxScale, inks);
       b.tB.value = null;
       b.uFade.value = 0;
     }
@@ -326,8 +366,7 @@ export class Pipeline {
     const r = this.renderer;
     r.info.reset();
     const pr = r.getPixelRatio();
-    const bg = this._bg || (this._bg = srgbHex(this.opts.bg));
-    this._draw(scene, camera, this.main, null, this.cssW * pr, this.cssH * pr, pr * this.ss, fade, bg);
+    this._draw(scene, camera, this.main, null, this.cssW * pr, this.cssH * pr, pr * this.ss, fade, this.inks);
     if (overlay) r.render(overlay, camera);
     this.frames++;
   }
@@ -364,8 +403,8 @@ export class Pipeline {
     return ids;
   }
 
-  /** Render the scene as it is into a small square image; returns a PNG data URL. lines: line width factor (0 = scaled with the size, as for 56 px thumbnails shown at a third). */
-  thumbnail(scene, camera, size = 168, bgHex = 0xffffff, lines = 0) {
+  /** Render the scene as it is into a small square image; returns a PNG data URL. colours: as for setInk, else black lines on white. lines: line width factor (0 = scaled with the size, as for 56 px thumbnails shown at a third). */
+  thumbnail(scene, camera, size = 168, colours = { ground: 0xffffff }, lines = 0) {
     const r = this.renderer;
     const ss = 3;
     if (!this.thumb || this.thumb.size !== size) {
@@ -377,7 +416,7 @@ export class Pipeline {
       };
     }
     const t = this.thumb;
-    this._draw(scene, camera, t.buf, t.out, size, size, ss * (lines || size / 84), null, srgbHex(bgHex));
+    this._draw(scene, camera, t.buf, t.out, size, size, ss * (lines || size / 84), null, inkOf(colours));
     const px = new Uint8Array(size * size * 4);
     r.readRenderTargetPixels(t.out, 0, 0, size, size, px);
     const ctx = t.cv.getContext('2d');

@@ -328,7 +328,7 @@ RE-PLANNING (what survives a new run; --fresh ignores the saved file):
   - A steps.json without history/as-planned.json beside it (made before this existed, copied in, written by hand)
     is not re-planned blindly: nothing is written until --baseline names the untouched proposal it was reviewed
     from, or "--baseline none" accepts that edits without the mark and moved steps cannot be seen.
-  - "title" (the name of the manual) and "logo" of the saved file are kept as they are.
+  - "title" (the name of the manual), "logo" and "look" of the saved file are kept as they are.
   - Every edit that cannot be kept is printed and listed in plan_report.json under "edits_lost" with the reason.
   - Nothing is written, and the exit code is 2, when the saved file cannot be read, when units would be missing
     or placed twice, or when a chapter of the saved file would lose all its steps for a reason other than the
@@ -8620,7 +8620,7 @@ def run(args):
     if any(c["id"] not in used for c in chapters):
         chapters = [dict(c, context=[x for x in c.get("context", []) if x in used]) for c in chapters if c["id"] in used]
     out = {"version": 1, "model": "model/model.glb", "questions": "review/questions.json", "answers": "review/answers.json",
-           **{k: old[k] for k in ("title", "logo") if (old or {}).get(k)},        # the owner's: the plan does not know them
+           **{k: old[k] for k in ("title", "logo", "look") if (old or {}).get(k)},        # the owner's: the plan does not know them
            **({"cover": cover} if cover else {}),
            "names": names, "chapters": chapters, "steps": clean, **({"cables": [ways[x] for x in ways if x in laid]} if laid else {})}
     if replan.get("taken_out"):

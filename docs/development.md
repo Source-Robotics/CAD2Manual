@@ -18,6 +18,7 @@ CAD file -> extract\ -> model\ -> steps.json -> page, pictures, video, PDF
 | `player\src\plan.js` | what a steps file means: what is shown and what moves at every moment. Page, video, PDF and pictures all use it |
 | `player\src\edit.js` | every change by hand, as pure functions. The review page and `tools\edit_steps.mjs` both use it |
 | `player\src\main.js`, `quick.js`, `questions.js`, `gfx.js`, `view.js`, `model.js`, `names.js` | the page: its state, dragging and menus, the questions, drawing, the camera, loading, names |
+| `player\src\look.js`, `settings.js`, `bench.js` | what a reader can set and the colours worked out from it; the panel behind the wheel and what the browser remembers; the screen that stays on |
 | `player\serve.mjs` | the local server: hands out the page and the work folder, and saves |
 | `tools\sw_windows.py` | a helper for developers: which windows SolidWorks has open |
 | `tools\capture.mjs`, `tools\make_video.mjs`, `tools\make_pdf.mjs`, `tools\make_web.mjs`, `tools\browser.mjs`, `tools\print\` | pictures, video, PDF, the folder for a web site, and the browser they are drawn with |
@@ -55,7 +56,7 @@ npm --prefix tools test
 | `t_patch.py` | corrections of the model | 2 min |
 | `t_intake.py` | reading STEP files, also odd and broken ones; `build_model.py`; `new_manual.py` | 2 min |
 | `t_update.py` | `new_manual.py --update` and `--back` | 2 min |
-| `npm --prefix tools test` | the page in a real browser, the edits, the command line, the server (`test_guide.mjs`, `test_web.mjs`, `test_edit.mjs` and `test_player.mjs`). Needs the packages for [video and PDF](../README.md#video-and-pdf) | 4 min |
+| `npm --prefix tools test` | the page in a real browser, the edits, the command line, the server (`test_guide.mjs`, `test_web.mjs`, `test_settings.mjs`, `test_edit.mjs` and `test_player.mjs`). Needs the packages for [video and PDF](../README.md#video-and-pdf) | 5 min |
 
 The times are from a desktop PC with 16 threads, the five Python tests side by side. `t_other.py`, `t_modules.py` and `t_update.py`
 take `--list`, and the start of a case name to run only a part.

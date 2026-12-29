@@ -121,8 +121,8 @@ node player\serve.mjs --data work\turntable
 It prints two addresses. `read` is the manual as a reader sees it, `review` is the page to work on it. The port is 8130;
 `--port` takes another one, so you can have several manuals open. With `--read-only` nobody can save. Ctrl+C stops the server.
 
-In the page: arrow keys go forward and back, the space bar plays the step again, `M` opens the contents, `F` is full
-screen, `0` puts the view back. Drag to turn, scroll to zoom.
+In the page: arrow keys go forward and back, the space bar plays the step again, `M` opens the contents, `S` the settings
+(a dark page, colours, speed and more), `F` is full screen, `0` puts the view back. Drag to turn, scroll to zoom.
 
 The server answers only to this computer. To read the manual on a tablet in your network, name the address of the
 computer:
