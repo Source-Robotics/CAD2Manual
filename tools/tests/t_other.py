@@ -918,6 +918,25 @@ def broken_review_file():
 
 
 @case
+def screws_before_their_plate_are_one_line():
+    """A step moved by hand above the plate its screws go through: the check of the order as it stands says so once for the
+    four equal screws, not once per screw."""
+    p = planned("screws_first", *plates())
+    i, j = p.at("M3_12mm-1"), p.at("top_plate-1")
+    need(j < i and len(p.units(p.steps[i])) == 4, "the plan puts the plate on before its four screws: %s" % p.titles())
+    s = p.steps.pop(i)
+    s["pinned"] = True
+    p.steps.insert(j, s)
+    jsave(os.path.join(p.work, "steps.json"), p.doc)
+    code, out = child(ARGS.planner, p.work, "--as-it-stands")
+    need(code == 0, out[-400:])
+    q = Plan(p.work, out)
+    said = [f for f in q.steps[q.at("M3_12mm-1")]["flags"] if "fastened before" in f]
+    need(len(said) == 1 and re.match(r"^CHECK stack: the 4 .+ are fastened before the .+ is there$", said[0]), "one line for the four screws: %s" % said)
+    need(said[0] == "CHECK stack: the 4 M3\u00d712 screws are fastened before the top plate is there", "it names the screws and the plate: %s" % said)
+
+
+@case
 def many_parts_without_names():
     items = [("Body%d-1" % i, "Body%d" % i, "part", box(30 + i, 20, 5), (0, 0, 5.0 * i), {}) for i in range(1, 13)]
     p = planned("bodies", *model_of(items, "bodies"))

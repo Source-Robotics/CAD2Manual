@@ -2472,7 +2472,7 @@ async function modelChanged(model, parts) {
 
 /** Load the page again and come back to the same step. */
 function loadAgain(why) {
-  remember('again', JSON.stringify({ why, ...keepOf(here()) }));
+  remember('again', JSON.stringify({ why, undo: app.past.length + app.future.length > 0, ...keepOf(here()) }));      // undo: there was something to undo or to do again, and it is gone with the old page
   location.reload();
 }
 
@@ -3090,7 +3090,7 @@ async function start() {
   if (REVIEW) {
     if (remember('contents') === 'open' && beside()) openDrawer(true, false);
     if (AUTO && app.info.files === true) follow(glbUrl, partsUrl);
-    if (again) notice(`${again.why} You are on the same step.`);
+    if (again) notice(`${again.why} You are on the same step.${again.undo ? ' Undo starts anew here: what was changed before this can no longer be undone on the page.' : ''}`);
   }
 
   Object.assign(player, {

@@ -62,7 +62,9 @@ For trying out an order. Nothing is planned again.
 
 - **Order**: open the contents (the three lines at the top left, or `M`) and drag a step or a chapter to another place.
 - **Parts**: click a part in the picture or in the list. The menu puts it into the step before or after, into any step, or
-  into a step of its own, and lets it come in from another side or just appear.
+  into a step of its own, and lets it come in from another side or just appear. Equal parts of a step go together, or
+  `Only this one`; when they lie in groups or come in from two sides, the menu also offers those on the side of the one
+  you clicked (`The 4 on this side`).
 - **Buttons** in the panel: merge a step with the one before, add a step without parts (check, grease, turn over), put the
   screws into their own step, remove a step that has no parts.
 - `Measure the order as it is` has the planner check the ways in and what holds each part in your order. It takes seconds and
@@ -71,6 +73,9 @@ For trying out an order. Nothing is planned again.
 
 A change that would break the manual is refused with one sentence. Every part is put on exactly once, a sub-assembly is
 mounted in one piece and after it was built, and the steps of a chapter stay together.
+
+After a change the page says what to look at: a step that may come too early now, and a title or text that names a part
+which is not there at that point any more (the step was moved above it, or merged into an earlier one).
 
 The same from the command line, for scripts or when you know the numbers:
 

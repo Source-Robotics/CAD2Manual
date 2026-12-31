@@ -6616,6 +6616,7 @@ def verify(p, steps, chapters):
                 res["support"]["unsupported"].append({"step": s["id"], "units": loose})
                 add.append("CHECK support: %s %s nothing that is there yet" % (p.names(loose, 3), "touches" if len(loose) == 1 else "touch"))
         # screw stacks
+        early = {}                                        # (the screw's name, what it waits for) -> the screws: one line for equal ones
         for u in placing:
             if p.kind[u] != "fastener":
                 continue
@@ -6629,7 +6630,10 @@ def verify(p, steps, chapters):
                 gone = [m for m in stack if m not in present and m not in own and not (m in p.opt_units and u not in p.opt_units)]
                 if gone:
                     res["stacks"]["incomplete_when_fastened"].append({"step": s["id"], "unit": u, "missing": gone})
-                    add.append("CHECK stack: %s is fastened before %s %s there" % (the(p.label(u)), p.names(gone, 3), "is" if len(gone) == 1 else "are"))
+                    early.setdefault((p.label(u), "%s %s" % (p.names(gone, 3), "is" if len(gone) == 1 else "are")), []).append(u)
+        for (name, waits_for), us in early.items():
+            who = the(name) if len(us) == 1 else several(name, len(us)) if the(name) == name else "the " + several(name, len(us))
+            add.append("CHECK stack: %s %s fastened before %s there" % (who, "is" if len(us) == 1 else "are", waits_for))
         # path: every sliding entry is judged again in the final order; a hit counts when it cuts deeper than a graze
         s["_path"] = []
         for part in s["parts"]:

@@ -22,6 +22,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer, listen, saveText, buildPlayer } from '../player/serve.mjs';
 import { applyEdit, applyEdits, modelOf, Refused, NOT_MEASURED } from '../player/src/edit.js';
+import { sideOf } from '../player/src/quick.js';
 import { writerFor, partName, toolName, subAssembly } from '../player/src/names.js';
 import { launch } from './browser.mjs';
 import { numbers, randomFile } from './tests/hand_edits.mjs';
@@ -250,6 +251,51 @@ function pure() {
     ok(`refused: ${what}`, said && !said.startsWith('CRASH') && /[.?!]$/.test(said) && said.length < 400, said === null ? 'it was done' : said);
   }
   ok('a list is done as a whole: numbers mean the steps before the first edit', (() => { const x = applyEdits(BASE, [{ do: 'merge', step: screws + 1 }, { do: 'set', step: screws + 2, title: 'the next one' }], MODEL); return by(x.doc, id(screws + 1)).title === 'the next one'; })());
+
+  // ---- a text that names a part which is not there at that point: a step moved above it, or merged into an earlier one
+  const fileOf = new Map(MODEL.units.map((u) => [u.id, u.file]));
+  const shownAs = (u) => { const f = fileOf.get(u), hit = BASE.names && BASE.names[f]; return (hit && hit.name) || partName(f); };
+  const called = new Map();
+  for (const u of MODEL.units) called.set(shownAs(u.id).toLowerCase(), (called.get(shownAs(u.id).toLowerCase()) || 0) + 1);
+  const lone = (i) => unitsOf(BASE.steps[i]).find((u) => !hard(u) && called.get(shownAs(u).toLowerCase()) === 1 && /^[a-z][a-z ]{3,}$/i.test(shownAs(u)));
+  const mid = BASE.steps.findIndex((s, i) => i > 0 && i + 1 < BASE.steps.length && !MOUNTS.has(i) && lone(i) && [i - 1, i + 1].every((j) => BASE.steps[j].chapter === s.chapter && !MOUNTS.has(j) && unitsOf(BASE.steps[j]).length));
+  if (mid < 0) note('the data has no three steps in a row of which the middle one puts on a part with a name of its own: the hint about texts is not tried');
+  else {
+    const N = shownAs(lone(mid)), said = (x) => x.look.filter((l) => /which is not there at that point/.test(l));
+    const told = run({ do: 'set', step: id(mid + 1), text: `Mind the ${N.toLowerCase()}s here.` }).doc;
+    r = run({ do: 'move', step: id(mid + 1), before: id(mid) }, told);
+    ok('a step moved above the part its text names: the hint says which step and where the part is put on now', said(r).length === 1 && said(r)[0].startsWith(`Step ${mid + 1} "`) && said(r)[0].includes(`names the ${N}, which is not there at that point (it is put on in step ${mid + 2}): look at its title and its text.`), JSON.stringify(r.look));
+    r = run({ do: 'merge', step: id(mid + 1), into: id(mid - 1) }, told);
+    ok('a step merged into an earlier one: its text went along, and the hint names the merged step', said(r).length === 1 && said(r)[0].startsWith(`Step ${mid} "`) && said(r)[0].includes(`names the ${N}, `), JSON.stringify(r.look));
+    r = run({ do: 'move', step: id(mid), after: id(mid + 1) }, told);
+    ok('the part itself moved below the step that names it: the same hint', said(r).length === 1 && said(r)[0].includes(`names the ${N}, `), JSON.stringify(r.look));
+    const early = run({ do: 'set', step: id(mid - 1), text: `Leave room for the ${N}.` }, told).doc;
+    r = run({ do: 'move', step: id(mid + 1), before: id(mid) }, early);
+    ok('a text that named a later part before the edit is not news: one hint, for the step that was moved', said(r).length === 1 && said(r)[0].startsWith(`Step ${mid + 1} "`), JSON.stringify(r.look));
+    r = run({ do: 'move', step: id(mid + 1), to: 'up' }, run({ do: 'set', step: id(mid + 1), text: `Mind the ${N}holder here.` }).doc);
+    ok('a longer word that only holds the name is not the name: no hint', said(r).length === 0, JSON.stringify(r.look));
+    const part = BASE.steps.findIndex((s, i) => unitsOf(s).length > 1 && !MOUNTS.has(i) && lone(i));
+    if (part >= 0) {
+      const M = shownAs(lone(part));
+      r = run({ do: 'parts', units: [lone(part)], from: id(part), new: 'after' }, run({ do: 'set', step: id(part), text: `The ${M} goes in first.` }).doc);
+      ok('a part that leaves a step which still names it is pointed out once, not twice', r.look.filter((l) => l.includes(M) && /look at its title and its text/.test(l)).length === 1, JSON.stringify(r.look));
+    }
+  }
+
+  // ---- "the 4 on this side": equal parts of a step that lie in groups, or come in from two sides
+  {
+    const at = (list) => ({ steps: [{ entries: [{ units: list.map((_, k) => k) }] }], units: list.map((centre) => ({ centre })) });
+    const all = (n) => Array.from({ length: n }, (_, k) => k);
+    const square = (x, y) => [[x, y, 0], [x + 20, y, 0], [x, y + 20, 0], [x + 20, y + 20, 0]];
+    const lids = at([...square(0, 0), ...square(110, 0)]);
+    ok('8 equal screws on two lids: the 4 on the lid of the one that was clicked', String(sideOf(lids, 0, all(8), 5)) === '4,5,6,7' && String(sideOf(lids, 0, all(8), 0)) === '0,1,2,3');
+    ok('12 on three lids: the 4 of one lid', String(sideOf(at([...square(0, 0), ...square(110, 0), ...square(220, 0)]), 0, all(12), 9)) === '8,9,10,11');
+    ok('4 at the corners of a long plate: the 2 at this end', String(sideOf(at([[0, 0, 0], [0, 20, 0], [100, 0, 0], [100, 20, 0]]), 0, all(4), 2)) === '2,3');
+    ok('4 in a square, 8 on a circle, 3 in a row: no side', sideOf(at(square(0, 0)), 0, all(4), 1) === null && sideOf(at(all(8).map((k) => [30 * Math.cos(k * Math.PI / 4), 30 * Math.sin(k * Math.PI / 4), 0])), 0, all(8), 3) === null && sideOf(at([[0, 0, 0], [10, 0, 0], [20, 0, 0]]), 0, all(3), 1) === null);
+    ok('one that lies alone has no side: that is "Only this one"', sideOf(at([[0, 0, 0], [10, 0, 0], [200, 0, 0]]), 0, all(3), 2) === null && String(sideOf(at([[0, 0, 0], [10, 0, 0], [200, 0, 0]]), 0, all(3), 0)) === '0,1');
+    const twoWays = { steps: [{ entries: [{ units: [0, 1, 2, 3] }, { units: [4, 5, 6, 7] }] }], units: all(8).map((k) => ({ centre: [30 * Math.cos(k * Math.PI / 4), 30 * Math.sin(k * Math.PI / 4), 0] })) };
+    ok('8 that come in from two sides: the 4 that come in with it, wherever they lie', String(sideOf(twoWays, 0, all(8), 6)) === '4,5,6,7');
+  }
 
   // many random files: the independent check finds no fault, and undo gives back the same text byte for byte
   const rnd = numbers(parseInt(opt('seed', '1'), 10)), N = parseInt(opt('files', '300'), 10);
@@ -632,6 +678,33 @@ async function reviewPage() {
       await page.keyboard.press('Escape');
       ok('Escape closes it, the step stays', !(await page.locator('#partMenu').isVisible()) && (await st(page)).id === id(screws));
     }
+    // "the 3 on this side": one of the equal parts comes in another way, the others are a side of their own
+    {
+      const all = unitsOf(BASE.steps[screws]);
+      await page.evaluate(([x, u]) => window.__player.edit({ do: 'way', step: x, units: [u], flip: true }), [id(screws), all[0]]);
+      await page.evaluate((x) => window.__player.seek(x, 1), id(screws));
+      const seen = await page.evaluate(() => { const c = document.querySelector('#gl'), r = c.getBoundingClientRect(), out = {}; for (let y = 60; y < c.clientHeight - 60; y += 5) for (let x = 60; x < c.clientWidth - 60; x += 5) { const u = window.__player.unitAt(x, y); if (u && !out[u]) out[u] = { x: r.left + x, y: r.top + y }; } return out; });
+      const one = all.slice(1).find((u) => seen[u]);
+      if (one && all.length > 2) {
+        await page.mouse.click(seen[one].x + 1, seen[one].y + 1);
+        const word = `The ${all.length - 1} on this side`;
+        ok('equal parts that come in from two sides: the menu offers those on the side of the one that was clicked', await page.locator('#pmSide').isVisible() && (await txt(page, '#pmSide')) === word, await txt(page, '#pmScope'));
+        await page.click('#pmSide');
+        ok('chosen: the menu says how many of them it is about', (await page.getAttribute('#pmSide', 'aria-pressed')) === 'true' && (await page.getAttribute('#pmAll', 'aria-pressed')) === 'false' && (await txt(page, '#pmKind')).includes(`${all.length - 1} of the ${all.length} in this step`), await txt(page, '#pmKind'));
+        await shot(page, 'menu_side');
+        const fits = await page.evaluate(() => { const b = document.querySelector('#pmScope').getBoundingClientRect(); return [...document.querySelectorAll('#pmScope button')].every((x) => { const r = x.getBoundingClientRect(); return r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && x.scrollWidth <= x.clientWidth + 1; }); });
+        ok('the three choices stand side by side and none is cut off', fits);
+        await page.click('#pmOwn');
+        doc = JSON.parse(await same(page));
+        ok('those on this side into a step of their own: the one from the other side stays', doc.steps.length === BASE.steps.length + 1 && unitsOf(doc.steps[screws]).join() === all[0] && unitsOf(doc.steps[screws + 1]).slice().sort().join() === all.slice(1).sort().join() && !faults(doc).length, faults(doc).join('; '));
+      } else note('none of the other equal parts is seen in the picture: the choice "on this side" is not tried on the page');
+      await page.locator('#parts li').first().click();
+      ok('opened from the parts list there is no "this side": nothing was pointed at', !(await page.locator('#pmSide').isVisible()));
+      await page.keyboard.press('Escape');
+      for (let k = 0; k < 12 && !(await page.locator('#rvUndo').isDisabled()); k++) await page.click('#rvUndo');
+      ok('undone again: byte for byte the first document', (await same(page)) === TEXT);
+      await page.evaluate((x) => window.__player.seek(x, 1), id(screws));
+    }
     if (other) {
       await page.mouse.click(spots[other].x + 1, spots[other].y + 1);
       ok('a part from an earlier step: the menu says where it was put on', /Put on in step \d+/.test(await txt(page, '#pmWhereText')) && !(await page.locator('#pmMove').isVisible()), await txt(page, '#pmWhereText'));
@@ -850,6 +923,11 @@ async function followFile() {
     fs.writeFileSync(parts, fs.readFileSync(parts));
     await page.waitForFunction(() => window.__mark === undefined && window.__player && window.__player.ready, null, { timeout: 60000 });
     ok('a new model: the page loads again by itself and is on the same step', (await st(page)).id === id(screws + 1) && /model changed on disk/.test(await notice(page)), await notice(page));
+    ok('it says that undo starts anew: what was changed before cannot be undone on the new page', /Undo starts anew/.test(await notice(page)) && (await st(page)).past === 0, await notice(page));
+    await page.evaluate(() => { window.__mark = 1; });
+    fs.writeFileSync(parts, fs.readFileSync(parts));
+    await page.waitForFunction(() => window.__mark === undefined && window.__player && window.__player.ready, null, { timeout: 60000 });
+    ok('a new model once more, with nothing to undo: no word about undo', /model changed on disk/.test(await notice(page)) && !/Undo/.test(await notice(page)), await notice(page));
 
     // ---- the planner measures the order as it stands
     if (process.argv.includes('--check')) {

@@ -13,12 +13,19 @@ rules and the file formats can still change between releases.
 - The back button of a phone or a browser closes a large picture, the contents, the settings, the questions or a card
   the reader opened, instead of leaving the manual.
 - A swipe turns the pictures of a step.
+- Quick changes: the menu of a part offers the equal parts on the side of the one that was clicked (`The 4 on this
+  side`), when they lie in groups or come in from two sides.
+- Quick changes: after a step was moved or merged, the page points out a title or text that names a part which is not
+  there at that point any more.
+- When the review page loads again for a new model, it says that undo starts anew.
 
 ### Fixed
 
 - On a narrow screen a name beside the picture no longer lies on a quantity label.
 - On a narrow screen the button of a chapter card no longer covers part names; the card shows when its list goes on.
 - On a phone held upright the arrows of a large picture stand below it, not on it.
+- The check of an order changed by hand says once that equal screws are fastened before their part is there, not once
+  per screw.
 
 ## [0.1.0] - 2026-12-31
 

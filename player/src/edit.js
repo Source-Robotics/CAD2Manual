@@ -8,7 +8,8 @@
 // doc is never changed: the result holds a new document, and every step that did not change is the very same object in
 // both. That makes undo simple (keep the old document), and names.js writes untouched steps with the lines they were read from.
 //   says     what was done, sentences for the owner
-//   look     what the owner should look at afterwards (a text that still names a part that went away, an order that may be wrong)
+//   look     what the owner should look at afterwards (a text that still names a part that went away or is not there at
+//            that point any more, an order that may be wrong)
 //   changed  ids of the steps whose content or place changed; go: the step to show
 //   numbers  [{ id, was, now }] step numbers from 1; null: the step was not there before, or is gone
 // An edit that would break the file throws Refused with one clear sentence, and nothing has changed.
@@ -699,7 +700,10 @@ function recount(d, s, old, now, quiet = false) {
       if (n > 0 && t.includes(said)) s[f] = t.split(said).join(`${n} \u00d7 ${g.name}`);
       else if (n > 0) s[f] = countInserts(t, g, n);
     }
-    if (n === 0 && !quiet && [s.title, s.text].some((t) => String(t || '').toLowerCase().includes(g.name.toLowerCase()))) d.look.push(`${cap(d.name(s))} still names the ${g.name}: look at its title and its text.`);
+    if (n === 0 && !quiet && [s.title, s.text].some((t) => String(t || '').toLowerCase().includes(g.name.toLowerCase()))) {
+      d.look.push(`${cap(d.name(s))} still names the ${g.name}: look at its title and its text.`);
+      (d.pointedOut = d.pointedOut || new Set()).add(`${s.id}|${g.name.toLowerCase()}`);
+    }
   }
 }
 
@@ -771,8 +775,64 @@ function settle(d) {
   }
   const no = new Map(d.steps.map((s, i) => [s.id, i + 1]));
   for (const h of b.hints.filter((x) => !hints.has(hintKey(x)))) d.look.push(`Step ${no.get(h.step)} may come too early now: ${h.text}.`);
+  if (TEXT_FOLLOWS.has(d.kind)) {
+    // a title or a text that names a part which is not there at that point any more: the step was moved above it, it
+    // went into an earlier step, or the part went to a later one
+    const named = namedNotThere(d, before), fresh = [...namedNotThere(d, d.doc)].filter(([k]) => !named.has(k) && !(d.pointedOut || new Set()).has(k)).map(([, x]) => x);
+    for (const x of fresh.slice(0, NAMED_SHOWN)) {
+      const s = d.steps[no.get(x.step) - 1];
+      d.look.push(`Step ${no.get(x.step)} "${s.title || s.id}" names the ${x.name}, which is not there at that point (it is put on in step ${x.at + 1}): look at its title and its text.`);
+    }
+    if (fresh.length > NAMED_SHOWN) d.look.push(`${fresh.length - NAMED_SHOWN} more ${fresh.length - NAMED_SHOWN === 1 ? 'text names a part that is' : 'texts name parts that are'} not there at that point: step ${and([...new Set(fresh.slice(NAMED_SHOWN).map((x) => String(no.get(x.step))))])}.`);
+  }
   for (const f of d.after || []) f();
   d.says.push(...(d.follow || []));
+}
+
+const TEXT_FOLLOWS = new Set(['move', 'move chapter', 'parts', 'split', 'merge']);      // edits after which a text may name what is not there
+const NAMED_SHOWN = 3;
+
+/**
+ * The names of parts that a step's title or text uses although no part of that name is there at that point: not on the
+ * machine while the step plays and not put on by it, while another step does put one on.
+ * -> Map("step id|name" -> { step, name, at }); at: the place (from 0) of the first step that puts such a part on.
+ * A name counts as a whole word (also with a plural s); a longer name is looked for first, so that "base plate" is not
+ * taken for the "plate".
+ */
+function namedNotThere(d, doc) {
+  const { plan } = planOf(doc, d.model);
+  if (!d.shownAs) {
+    d.shownAs = new Map();                                // name in small letters -> { name, units: [index] }
+    for (const u of d.model.units) {
+      if (u.cable) continue;
+      const name = d.part(u.id).name, key = String(name).toLowerCase();
+      if (key.length < 3 || !/[a-z]/.test(key)) continue;
+      if (!d.shownAs.has(key)) d.shownAs.set(key, { name, units: [] });
+      d.shownAs.get(key).units.push(u.index);
+    }
+    d.shownNames = [...d.shownAs.keys()].sort((a, b) => b.length - a.length || byCode(a, b));
+  }
+  const out = new Map();
+  plan.steps.forEach((s) => {
+    let t = ` ${s.src.title || ''} \n ${s.src.text || ''} `.toLowerCase();
+    if (!t.trim()) return;
+    let there = null;
+    for (const key of d.shownNames) {
+      let hit = false;
+      for (let at = t.indexOf(key); at >= 0; at = t.indexOf(key, at + key.length)) {
+        if (/[a-z0-9]/.test(t[at - 1]) || !/^(s|es)?([^a-z0-9]|$)/.test(t.slice(at + key.length, at + key.length + 3))) continue;
+        hit = true;
+        t = t.slice(0, at) + ' '.repeat(key.length) + t.slice(at + key.length);
+      }
+      if (!hit) continue;
+      const e = d.shownAs.get(key), placed = e.units.filter((ui) => plan.firstStep[ui] >= 0);
+      if (!placed.length) continue;                         // no step puts one on: nothing an edit of the order could mend
+      if (!there) there = new Set([...s.home, ...s.own]);
+      if (e.units.some((ui) => there.has(ui))) continue;
+      out.set(`${s.src.id}|${key}`, { step: s.src.id, name: e.name, at: Math.min(...placed.map((ui) => plan.firstStep[ui])) });
+    }
+  });
+  return out;
 }
 
 /** What plan.js says about a file: read once per document, a document never changes. */
@@ -780,8 +840,8 @@ const plans = new WeakMap();
 function planOf(doc, model) {
   const have = plans.get(doc);
   if (have && have.model === model) return have;
-  const { problems, hints } = buildPlan(doc, model.units, model.mates);
-  const p = { model, problems, hints };
+  const plan = buildPlan(doc, model.units, model.mates);
+  const p = { model, problems: plan.problems, hints: plan.hints, plan };
   plans.set(doc, p);
   return p;
 }
@@ -911,6 +971,7 @@ const QUIET = new Set(['set', 'approve', 'release', 'rename chapter', 'look']); 
 export function applyEdit(doc, edit, model) {
   if (!edit || typeof edit !== 'object' || !Object.prototype.hasOwnProperty.call(EDITS, edit.do)) refuse(`I do not know this edit: ${edit && edit.do ? `"${edit.do}"` : JSON.stringify(edit)}. There are: ${Object.keys(EDITS).join(', ')}.`);
   const d = new Draft(doc, model);
+  d.kind = edit.do;
   EDITS[edit.do](d, edit);
   const touched = d.steps.length !== doc.steps.length || d.steps.some((s, i) => s !== doc.steps[i]) || d.doc.chapters.some((c, i) => c !== doc.chapters[i]) || d.doc !== d.start;
   if (!touched) return { doc, says: ['Nothing changed: it is like that already.'], look: [], changed: [], go: null, numbers: numbersOf(doc, doc), same: true };

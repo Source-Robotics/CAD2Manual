@@ -114,7 +114,8 @@ export function dragInContents(toc, h) {
 // ------------------------------------------------------------------ the menu of a part
 /**
  * Click a part in the picture or in the parts list: where it goes on, and from where it comes in. Screws are moved
- * together (all of the kind in this step) unless "Only this one" is chosen; what a step mounts as one piece stays one piece.
+ * together (all of the kind in this step) unless "Only this one" is chosen, or "The 4 on this side" when the equal parts
+ * of the step lie in groups (see sideOf); what a step mounts as one piece stays one piece.
  */
 export class PartMenu {
   constructor(h) {
@@ -122,8 +123,10 @@ export class PartMenu {
     this.box = $('#partMenu');
     this.now = null;             // { unit, row, step, ways, way }: what the menu is about
     $('#pmClose').addEventListener('click', () => this.close());
-    $('#pmAll').addEventListener('click', () => { this.now.one = false; this.show(); });
-    $('#pmOne').addEventListener('click', () => { this.now.one = true; this.show(); });
+    const scope = (one, onSide) => { Object.assign(this.now, { one, onSide }); this.newWays(); this.show(); };      // other parts: other ways in to choose from
+    $('#pmAll').addEventListener('click', () => scope(false, false));
+    $('#pmSide').addEventListener('click', () => scope(false, true));
+    $('#pmOne').addEventListener('click', () => scope(true, false));
     $('#pmBefore').addEventListener('click', () => this.moveTo(this.h.cur() - 1));
     $('#pmAfter').addEventListener('click', () => this.moveTo(this.h.cur() + 1));
     $('#pmOwn').addEventListener('click', () => this.ownStep());
@@ -147,8 +150,9 @@ export class PartMenu {
   about({ unit = null, row = null, at }) {
     const plan = this.h.plan(), i = this.h.cur(), U = plan.units;
     if (!row && unit !== null) row = partsList(plan, i).find((r) => r.units.includes(unit)) || null;
-    const n = { unit, row, step: this.h.steps()[i].id, first: null, one: false, at };
+    const n = { unit, row, step: this.h.steps()[i].id, first: null, one: false, onSide: false, side: null, at };
     if (row && !row.sub) n.one = unit !== null && row.units.length > 1 && !HARDWARE.has(row.kind);
+    if (row && !row.sub && unit !== null) n.side = sideOf(plan, i, row.units, unit);
     if (!row) n.first = plan.firstStep[unit];                                // it was put on in an earlier step
     else if (row.sub && unit !== null) n.first = plan.firstStep[unit];       // it is part of what is mounted here
     if (!row && !(n.first >= 0)) return;
@@ -165,7 +169,7 @@ export class PartMenu {
   units() {
     const n = this.now, U = this.h.plan().units;
     if (!n.row) return n.same.map((ui) => U[ui].id);
-    return (n.one && !n.row.sub ? [n.unit !== null ? n.unit : n.row.units[0]] : n.row.units).map((ui) => U[ui].id);
+    return (n.one && !n.row.sub ? [n.unit !== null ? n.unit : n.row.units[0]] : n.onSide && n.side ? n.side : n.row.units).map((ui) => U[ui].id);
   }
 
   entry() {
@@ -184,13 +188,16 @@ export class PartMenu {
     const units = this.units();
     const name = n.row ? h.rowName(n.row) : h.shownAs(U[n.unit].file, U[n.unit].kind);
     n.name = name.name;
-    $('#pmPic').src = h.picture(n.row && n.row.sub ? n.row.units : [n.unit !== null ? n.unit : n.row.units[0]]);
+    $('#pmPic').src = h.picture(n.row && n.row.sub ? n.row.units : n.onSide && n.side ? n.side : [n.unit !== null ? n.unit : n.row.units[0]]);      // the side: all of them, so that it is seen which
     $('#pmName').textContent = name.name;
     const count = n.row && !n.row.sub ? n.row.units.length : 1;
-    $('#pmKind').textContent = n.row && n.row.sub ? name.line : [name.kind, units.length === 1 ? units[0] : `${units.length} in this step`].filter(Boolean).join(' \u00b7 ');
+    $('#pmKind').textContent = n.row && n.row.sub ? name.line : [name.kind, units.length === 1 ? units[0] : units.length < count ? `${units.length} of the ${count} in this step` : `${units.length} in this step`].filter(Boolean).join(' \u00b7 ');
     $('#pmScope').hidden = !(n.row && !n.row.sub && count > 1);
     $('#pmAll').textContent = `All ${count}`;
-    $('#pmAll').setAttribute('aria-pressed', String(!n.one));
+    $('#pmAll').setAttribute('aria-pressed', String(!n.one && !n.onSide));
+    $('#pmSide').hidden = !n.side;
+    if (n.side) $('#pmSide').textContent = `The ${n.side.length} on this side`;
+    $('#pmSide').setAttribute('aria-pressed', String(n.onSide));
     $('#pmOne').setAttribute('aria-pressed', String(n.one));
     // a part that is not put on in this step
     const other = n.first !== null && n.first >= 0;
@@ -271,6 +278,42 @@ export class PartMenu {
     this.way({ axis: n.ways[next], ...(far > 0.01 ? { distance: Math.round(far) } : {}) });
     if (this.now) { n.way = next; this.show(); }
   }
+}
+
+/**
+ * Of the equal parts of a step (units: their indexes), those on the side of one of them, for "The 4 on this side":
+ *   - those that come in with it, when the others come in another way (screws from the left and screws from the right);
+ *   - else those that lie with it, when the parts lie in groups that are clearly apart: the parts are linked up closest
+ *     first (a minimum spanning tree), and the links that are at least twice as long as the next shorter one are cut.
+ *     Four screws in a square or eight on a circle have no such side.
+ * -> unit indexes (two at least, and not all of them), or null.
+ */
+export function sideOf(plan, i, units, unit) {
+  const n = units.length;
+  const side = (list) => (list.includes(unit) && list.length >= 2 && list.length < n ? list : null);
+  const entry = plan.steps[i].entries.find((e) => e.units.includes(unit));
+  const way = entry ? side(units.filter((u) => entry.units.includes(u))) : null;
+  if (way) return way;
+  const C = units.map((u) => plan.units[u].centre);
+  if (n < 3 || C.some((c) => !c)) return null;
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const near = units.map((_, k) => ({ d: far(C[0], C[k]), from: 0 })), done = new Set([0]), links = [];
+  while (done.size < n) {
+    let k = -1;
+    for (let j = 0; j < n; j++) if (!done.has(j) && (k < 0 || near[j].d < near[k].d)) k = j;
+    links.push({ a: near[k].from, b: k, d: near[k].d });
+    done.add(k);
+    for (let j = 0; j < n; j++) if (!done.has(j) && far(C[k], C[j]) < near[j].d) near[j] = { d: far(C[k], C[j]), from: k };
+  }
+  const long = links.map((l) => l.d).sort((a, b) => a - b);
+  let cut = Infinity;
+  for (let k = long.length - 1; k > 0 && cut === Infinity; k--) if (long[k] >= 2 * Math.max(long[k - 1], 0.5)) cut = long[k];
+  if (cut === Infinity) return null;
+  const group = units.map((_, k) => k);
+  const top = (k) => { while (group[k] !== k) k = group[k]; return k; };
+  for (const l of links) if (l.d < cut) group[top(l.a)] = top(l.b);
+  const mine = top(units.indexOf(unit));
+  return side(units.filter((_, k) => top(k) === mine));
 }
 
 // ------------------------------------------------------------------ remarks
