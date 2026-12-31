@@ -158,6 +158,11 @@ async function parts() {
   ok('the names of the screws and the number of washers do not lie on each other', at0.labels.length === 7 && at0.labels.every((a, i) => at0.labels.every((b, k) => k <= i || Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.y - b.y) >= 20)), at0.labels);
   await seek(page, 'motor-unit-mount-030');
   await picture(page, 'screws');
+  const narrow = await open('', { width: 390, height: 844 }, { hasTouch: true });      // a phone: the names have no room beside the number
+  const at1 = await seek(narrow, 'motor-unit-mount-030');
+  ok('on a phone the names of the screws and the number of washers do not lie on each other either', at1.labels.length === 7 && at1.labels.every((a, i) => at1.labels.every((b, k) => k <= i || Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.y - b.y) >= 20)), at1.labels);
+  await picture(narrow, 'screws_phone');
+  await narrow.context().close();
 }
 
 async function cables() {

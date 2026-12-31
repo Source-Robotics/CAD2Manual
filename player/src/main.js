@@ -342,8 +342,22 @@ function updateCallouts(st, used, counts) {
   const shift = over + Math.min(0, top - LABEL_H / 2 - 4) + Math.max(0, foot + LABEL_H / 2 + 4 - H);
   const pts = [];
   const sy = 2 * LABEL_H * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) / H;
+  // Where the column found no room beside a quantity label (a phone), a name that would lie on the label goes above it,
+  // or below it with the names after it: both stay readable.
+  let floor = -Infinity;
   for (const p of placed) {
-    p.ly -= shift;
+    const x0 = right ? edge : edge - p.w, x1 = x0 + p.w;
+    const hit = (y) => counts.find((o) => x0 < o.x + o.w + 2 && o.x < x1 + 2 && Math.abs(y - o.y) < LABEL_H + 1);
+    let y = Math.max(p.ly - shift, floor), o = hit(y);
+    if (o) {
+      const up = o.y - LABEL_H - 2;
+      if (y <= o.y && up >= floor && up >= LABEL_H / 2 + 4 && !hit(up)) y = up;
+      else for (; o; o = hit(y)) y = o.y + LABEL_H + 2;      // only ever down: it ends
+    }
+    p.ly = y;
+    floor = y + step;
+  }
+  for (const p of placed) {
     callBoxes.push([right ? edge : edge - p.w, p.ly - LABEL_H / 2, right ? edge + p.w : edge, p.ly + LABEL_H / 2]);
     const alpha = st.trailAlpha * (p.c.cable ? Math.min(1, Math.max(0, (st.grow[p.c.unit] - U[p.c.unit].cable.labelAt) / 0.15 + 1)) : 1);      // the name of a cable comes when the cable is there
     vA.copy(p.from).project(camera);
@@ -1168,6 +1182,61 @@ function photoItem(p, k) {
   return li;
 }
 
+// ------------------------------------------------------------------ the back button of a phone or a browser
+// What lies over the page (a large picture, the contents, the settings, the questions, a card the reader opened) gets an entry of its own in the
+// history when it opens. The back button then closes it, instead of leaving the manual; closing it on the page takes
+// the entry away again. The address stays the one of the step that is shown (app.address): the entry below may still
+// name the step that was shown when the thing opened, and arriving there must not turn the manual back to it.
+const layers = [];                                   // what is open, in the order it was opened: { name, close }
+const below = [];                                    // for each entry of ours: the address of the entry under it
+let unwinding = 0, owed = 0, stale = null;           // our own steps back that are on their way; entries to take away; the address such a step arrives at
+
+function layerOpened(name, close) {
+  if (CAPTURE || layers.some((l) => l.name === name)) return;
+  const url = location.href;
+  try { history.pushState({ layer: name }, ''); } catch { return; }      // a page that may not write its history: the back button leaves, as before
+  layers.push({ name, close });
+  below.push(url);
+}
+
+function layerClosed(name) {
+  const k = layers.findIndex((l) => l.name === name);
+  if (k < 0) return;
+  layers.splice(k, 1);
+  if (!owed++) queueMicrotask(() => {                // two that close together go back in one step
+    const n = owed;
+    owed = 0;
+    stale = below[below.length - n];
+    below.length -= n;
+    unwinding++;
+    history.go(-n);
+  });
+}
+
+/** The address of this page as it should be. */
+function keepAddress() {
+  if (!CAPTURE && app.address && location.href !== app.address) history.replaceState(null, '', app.address);
+}
+
+/** A change of the address that only comes from stepping back over an entry of ours -> true, and the address is put right. */
+function ownStepBack(url) {
+  const from = stale || (layers.length ? below[below.length - 1] : null);
+  if (!from || url !== from || from === app.address) return false;
+  keepAddress();
+  return true;
+}
+
+function wireLayers() {
+  app.address = location.href;
+  window.addEventListener('popstate', () => {
+    if (unwinding) unwinding--;                      // we closed it on the page
+    else if (layers.length) { stale = below.pop(); layers.pop().close(); }      // the back button
+    else return;                                     // not ours: a step in the history, the address says where to
+    keepAddress();
+    setTimeout(() => { stale = null; }, 300);        // the change of the address that belongs to it has come by then
+  });
+}
+
 /** A picture over the whole page. k: its number in the step that is shown; from: what gets the focus back. */
 function openPhoto(k, from) {
   const list = picturesOf(app.plan.steps[app.cur].src);
@@ -1180,12 +1249,14 @@ function openPhoto(k, from) {
   $('#pvPrev').hidden = $('#pvNext').hidden = list.length < 2;
   if (!$('#photoView').hidden) return;
   $('#photoView').hidden = false;
+  layerOpened('photo', closePhoto);
   focusQuietly($('#pvClose'));
 }
 
 function closePhoto() {
   if ($('#photoView').hidden) return;
   $('#photoView').hidden = true;
+  layerClosed('photo');
   const from = app.photo && app.photo.from;
   app.photo = null;
   if (from && from.isConnected) focusQuietly(from);
@@ -1276,9 +1347,11 @@ function showStep(i) {
   $('#live').textContent = `Step ${i + 1} of ${n}: ${src.title || ''}. ${src.text || ''}`;
   unpick();
   showHint(i);
+  moreBelow();
   if (!CAPTURE && src.id) {
     const hash = '#step=' + encodeURIComponent(src.id);
     if (location.hash !== hash) history.replaceState(null, '', hash);
+    app.address = location.href;
   }
   if (REVIEW) showReview(i);
 }
@@ -1421,6 +1494,7 @@ function openDrawer(on, focus = true) {
   $('#scrim').hidden = !on || beside();
   for (const s of ['#bar', '#manualState', '#stage', '#panel']) $(s).inert = on && !beside();      // Tab stays out of what lies under the grey
   $('#menuBtn').setAttribute('aria-expanded', String(on));
+  if (on && !beside()) layerOpened('contents', () => openDrawer(false)); else if (!on) layerClosed('contents');
   if (REVIEW) remember('contents', on && beside() ? 'open' : null);
   if (on) {
     const cur = $('#toc ol button[aria-current="step"]');
@@ -1445,12 +1519,14 @@ function remember(name, value) {
 /** Put the card over the 3D view, from its top, or take it away. Under it nothing can be reached with Tab. */
 function showCard(on) {
   $('#chapterCard').hidden = !on;
+  if (on && app.card && !app.card.auto) layerOpened('card', () => closeChapterCard(false)); else if (!on) layerClosed('card');      // a card the reader opened: the back button closes it, as Escape does
   for (const s of ['#gl', '#stageLeft', '#stageBtns']) $(s).inert = on;
   if (on) showPlace(-1); else $('#ccPic').redraw = null;      // an edit may change what the chapter built: drawn again when the card is opened
   if (on) $('#ccBox').scrollTop = $('#ccCols').scrollTop = 0;      // only what is shown can be scrolled
+  cardMore();
 }
 
-function showChapterCard(chapterId) {
+function showChapterCard(chapterId, auto = false) {      // auto: the page shows it before the chapter's first step; otherwise the reader asked for it
   const need = chapterNeeds(app.plan, chapterId);
   if (need.first < 0) return;
   const chapters = [...new Set(app.plan.steps.map((s) => s.src.chapter))];
@@ -1467,7 +1543,7 @@ function showChapterCard(chapterId) {
   $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('chapter:' + chapterId, [...end.home, ...end.own], 420, 2.2, chapterView(chapterId)));
   $('#ccPic').alt = `The finished chapter "${chapterTitle(chapterId)}"`;
   cardNeeds(need);
-  app.card = { chapter: chapterId, first: need.first, under: coverUnder() };
+  app.card = { chapter: chapterId, first: need.first, under: coverUnder(), auto };
   showCard(true);
   focusQuietly($('#ccGo'));
 }
@@ -1501,6 +1577,47 @@ function cardHelp(on) {
     `The wheel at the top right has the settings: dark page, colours, text size, speed${whyNotAwake() ? '' : ', and a screen that stays on'}.`,
     'Every step has its own address: copy it to come back to the step, or to ask somebody about it.',
   ].map((t) => el('li', null, t)));
+}
+
+// ------------------------------------------------------------------ the text goes on below what is seen
+/** A small button at the lower edge of the text says that it goes on, and that a warning waits there. On a reader's page only. */
+function moreBelow() {
+  const p = $('#panelScroll'), m = $('#more');
+  const on = !REVIEW && !CAPTURE && p.clientHeight > 0 && p.scrollHeight - p.clientHeight - p.scrollTop > 24;
+  let warn = null;
+  if (on) {
+    const edge = p.getBoundingClientRect().bottom;
+    warn = [...p.querySelectorAll('#notes li.warning')].find((w) => w.getBoundingClientRect().top > edge - 24) || null;
+  }
+  m.warn = warn;
+  m.hidden = !on;
+  m.classList.toggle('warn', !!warn);
+  const text = warn ? 'Warning below' : 'More', span = m.querySelector('span');
+  if (span.textContent !== text) span.textContent = text;
+}
+
+function wireMore() {
+  const p = $('#panelScroll');
+  p.addEventListener('scroll', moreBelow, { passive: true });
+  $('#moreBtn').addEventListener('click', () => {
+    const w = $('#more').warn;      // to the warning, or on by most of what is seen
+    const top = w ? p.scrollTop + w.getBoundingClientRect().top - p.getBoundingClientRect().top - 8 : p.scrollTop + p.clientHeight * 0.8;
+    p.scrollTo({ top, behavior: STILL.matches ? 'auto' : 'smooth' });
+  });
+  if (typeof ResizeObserver === 'function') {       // pictures arrive, the window turns, the text gets larger
+    const seen = new ResizeObserver(() => moreBelow());
+    for (const e of [p, ...p.children]) seen.observe(e);
+  }
+  window.addEventListener('resize', moreBelow);
+  moreBelow();
+  const box = $('#ccBox');                           // a card whose list goes on under its button shows it
+  box.addEventListener('scroll', cardMore, { passive: true });
+  if (typeof ResizeObserver === 'function') { const seen = new ResizeObserver(() => cardMore()); seen.observe(box); seen.observe($('#ccCols')); }
+}
+
+function cardMore() {
+  const box = $('#ccBox');
+  box.classList.toggle('more', box.scrollHeight - box.clientHeight - box.scrollTop > 8);
 }
 
 const newPartsTip = () => `${colourWord(app.set.parts) || 'Coloured'} parts are new in this step.`;
@@ -1580,7 +1697,7 @@ function showCover(auto, house = false) {
     setRest(null);
   }
   app.card = { cover: true, chapter: '', first: to, auto, on: to, house, under };
-  if (auto) history.replaceState(null, '', location.href.split('#')[0]);      // the address of the cover names no step: it opens with the cover again
+  if (auto) { history.replaceState(null, '', location.href.split('#')[0]); app.address = location.href; }      // the address of the cover names no step: it opens with the cover again
   showCard(true);
   showPlace(on, house);
   focusQuietly($('#ccGo'));
@@ -1644,7 +1761,7 @@ function holdForCard(chapter) {
   app.playing = false;
   app.t = 0;
   app.dirty = true;
-  showChapterCard(chapter);
+  showChapterCard(chapter, true);
   if (app.card) app.card.auto = true;
   setRest(null);                                         // also when the steps go on by themselves: this is where the parts are fetched
 }
@@ -1679,6 +1796,14 @@ function wireUi() {
   $('#pvPrev').addEventListener('click', () => openPhoto(app.photo.k - 1));
   $('#pvNext').addEventListener('click', () => openPhoto(app.photo.k + 1));
   $('#photoView').addEventListener('click', (e) => { if (!e.target.closest('button, img')) closePhoto(); });
+  let swipe = null;                                    // a swipe turns the pictures of the step, as the arrows do
+  $('#photoView').addEventListener('touchstart', (e) => { swipe = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+  $('#photoView').addEventListener('touchend', (e) => {
+    if (!swipe || !app.photo || $('#pvNext').hidden) { swipe = null; return; }
+    const dx = e.changedTouches[0].clientX - swipe[0], dy = e.changedTouches[0].clientY - swipe[1];
+    swipe = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) openPhoto(app.photo.k + (dx < 0 ? 1 : -1));
+  }, { passive: true });
   $('#chapterCard').addEventListener('click', (e) => { if (e.target === e.currentTarget && app.card) closeChapterCard(!!app.card.auto); });
   const fs = $('#fsBtn');
   if (document.fullscreenEnabled) {
@@ -1690,7 +1815,13 @@ function wireUi() {
       fs.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
     });
   }
-  window.addEventListener('hashchange', () => { const i = stepFromHash(); if (i >= 0 && (i !== app.cur || app.card)) go(i); });
+  window.addEventListener('hashchange', (e) => {
+    if (ownStepBack(e.newURL)) return;                 // the entry under something that was open names an older step: the manual stays where it is
+    const i = stepFromHash();
+    if (i >= 0 && (i !== app.cur || app.card)) go(i);
+  });
+  wireLayers();
+  wireMore();
   window.addEventListener('keydown', (e) => {
     if (!$('#photoView').hidden) {                       // a picture covers the page: Escape closes it, the arrows show the others of the step
       const turn = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[e.key];
@@ -2490,6 +2621,7 @@ function openQ(q = null) {
   $('#qBack').hidden = true;
   showPanel();
   $('#qView').hidden = false;
+  layerOpened('questions', closeQ);
   app.q.render($('#qList'));
   updateQ();
   const card = q ? app.q.cardOf(q) : null;
@@ -2506,6 +2638,7 @@ function openQ(q = null) {
 function closeQ() {
   if ($('#qView').hidden) return;
   $('#qView').hidden = true;
+  layerClosed('questions');
   showReview(app.cur);
   focusQuietly($('#qBtn'));
 }
@@ -2705,6 +2838,7 @@ function openSettings(on, focus = true) {
   $('#settings').hidden = !on;
   $('#panel').classList.toggle('set', on);
   $('#setBtn').setAttribute('aria-expanded', String(on));
+  if (on) layerOpened('settings', () => openSettings(false)); else layerClosed('settings');
   if (app.rest && app.rest.what === 'next') rest();      // the time to read the step begins when its text is seen again
   if (!on) { if (focus) focusQuietly($('#setBtn')); return; }
   app.panel.draw();

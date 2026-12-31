@@ -241,6 +241,69 @@ try {
   await settled(page);
   ok('a step with parts shows the parts', (await st(page)).chapter !== 'prep' && !(await page.locator('#stagePhoto').isVisible()));
   await page.context().close();
+  // ---------------------------------------------------------------- a phone: the text goes on below what is seen, and the back button
+  const warned = structuredClone(pics);
+  warned.steps.find((s) => s.id === 'base-020').notes = [{ kind: 'warning', text: 'Keep your fingers out of the press.', source: 'owner', confirmed: true }];
+  fs.writeFileSync(path.join(data, 'steps.warn.json'), JSON.stringify(warned, null, 2) + '\n');
+  const phoneMore = await open('#step=base-020', { width: 390, height: 844 }, { isMobile: true, hasTouch: true }, 'steps.warn.json');
+  await settled(phoneMore);
+  const more = () => phoneMore.evaluate(() => {
+    const m = document.querySelector('#more'), p = document.querySelector('#panelScroll'), r = p.getBoundingClientRect(), w = document.querySelector('#notes li.warning').getBoundingClientRect();
+    return { shown: !m.hidden, text: m.textContent.trim(), warn: m.classList.contains('warn'), rest: Math.round(p.scrollHeight - p.clientHeight - p.scrollTop), seen: w.top >= r.top - 1 && w.top < r.bottom - 24 };
+  });
+  const m0 = await more();
+  ok('phone: a warning below the visible text is announced at the lower edge of the text', m0.shown && m0.warn && m0.text === 'Warning below' && !m0.seen && m0.rest > 24, JSON.stringify(m0));
+  await phoneMore.locator('#moreBtn').tap();
+  await phoneMore.waitForFunction(() => { const r = document.querySelector('#panelScroll').getBoundingClientRect(), w = document.querySelector('#notes li.warning').getBoundingClientRect(), m = document.querySelector('#more'); return w.top >= r.top - 1 && w.top < r.bottom - 24 && !m.classList.contains('warn'); }, null, { timeout: 5000 }).catch(() => {});      // the page moves there, and says so a frame later
+  const m1 = await more();
+  ok('phone: a tap on it brings the warning into view, and it speaks of no warning any more', m1.seen && !m1.warn, JSON.stringify(m1));
+  await phoneMore.evaluate(() => { document.querySelector('#panelScroll').scrollTop = 1e6; });
+  await phoneMore.waitForFunction(() => document.querySelector('#more').hidden, null, { timeout: 5000 });
+  ok('phone: at the end of the text it is gone', (await more()).rest <= 24);
+  const here = phoneMore.url(), depth = () => phoneMore.evaluate(() => (window.navigation ? window.navigation.currentEntry.index : -1)), d0 = await depth();
+  await phoneMore.evaluate(() => { document.querySelector('#panelScroll').scrollTop = 0; });
+  await phoneMore.locator('#photos button').first().scrollIntoViewIfNeeded();
+  await phoneMore.locator('#photos button').first().tap();
+  await phoneMore.waitForFunction(() => !document.querySelector('#photoView').hidden);
+  const d1 = await depth();
+  await phoneMore.goBack();
+  await phoneMore.waitForFunction(() => document.querySelector('#photoView').hidden, null, { timeout: 5000 });
+  ok('phone: the back button closes a large picture and stays in the manual', phoneMore.url() === here && (await st(phoneMore)).id === 'base-020' && d1 === d0 + 1 && await depth() === d0, JSON.stringify([d0, d1, await depth(), phoneMore.url()]));
+  await phoneMore.locator('#photos button').first().tap();
+  await phoneMore.locator('#pvClose').tap();
+  await phoneMore.waitForFunction((d) => document.querySelector('#photoView').hidden && window.navigation.currentEntry.index === d, d0, { timeout: 5000 });
+  ok('phone: a picture closed on the page leaves nothing in the way of the back button', await depth() === d0 && phoneMore.url() === here);
+  await phoneMore.locator('#menuBtn').tap();
+  await phoneMore.waitForFunction(() => !document.querySelector('#drawer').hidden);
+  await phoneMore.goBack();
+  await phoneMore.waitForFunction(() => document.querySelector('#drawer').hidden, null, { timeout: 5000 });
+  ok('phone: the back button closes the contents', (await st(phoneMore)).id === 'base-020' && phoneMore.url() === here && await depth() === d0);
+  await phoneMore.locator('#menuBtn').tap();
+  await phoneMore.locator('#toc ol button[data-id="base-030"]').tap();
+  await phoneMore.waitForFunction((d) => window.__player.state().id === 'base-030' && document.querySelector('#drawer').hidden && window.navigation.currentEntry.index === d, d0, { timeout: 5000 });
+  await phoneMore.waitForTimeout(300);      // a late event of the step back would show here
+  ok('phone: a step chosen in the contents keeps its address when they close', /#step=base-030$/.test(phoneMore.url()) && (await st(phoneMore)).id === 'base-030', phoneMore.url());
+  await phoneMore.locator('#setBtn').tap();
+  await phoneMore.waitForFunction(() => !document.querySelector('#settings').hidden);
+  await phoneMore.goBack();
+  await phoneMore.waitForFunction(() => document.querySelector('#settings').hidden, null, { timeout: 5000 });
+  ok('phone: the back button closes the settings, and the step stays', /#step=base-030$/.test(phoneMore.url()) && (await st(phoneMore)).id === 'base-030' && await depth() === d0);
+  await phoneMore.locator('#menuBtn').tap();
+  await phoneMore.locator('#toc h3 > button').nth(1).tap();
+  await phoneMore.waitForFunction((d) => !document.querySelector('#chapterCard').hidden && document.querySelector('#drawer').hidden && window.navigation.currentEntry.index === d + 1, d0, { timeout: 5000 });      // the entry of the contents is the card's now
+  await phoneMore.waitForTimeout(400);      // the step back of the page's own has arrived at an entry with another address
+  ok('phone: a chapter opened from the contents keeps its card when they close', await phoneMore.locator('#chapterCard').isVisible() && await depth() === d0 + 1, String(await depth() - d0));
+  await phoneMore.goBack();
+  await phoneMore.waitForFunction(() => document.querySelector('#chapterCard').hidden, null, { timeout: 5000 });
+  ok('phone: the back button closes a card the reader opened, and the step stays', (await st(phoneMore)).id === 'base-030' && await depth() === d0);
+  await phoneMore.locator('#helpBtn').tap();
+  await phoneMore.waitForFunction(() => !document.querySelector('#chapterCard').hidden);
+  await phoneMore.locator('#ccGo').tap();
+  await phoneMore.waitForFunction((d) => document.querySelector('#chapterCard').hidden && window.navigation.currentEntry.index === d, d0, { timeout: 5000 });
+  ok('phone: the help closed with its button leaves nothing in the way of the back button', await depth() === d0 && (await st(phoneMore)).id === 'base-030');
+  for (let k = 0; k < 12 && !(await phoneMore.locator('#chapterCard').isVisible()); k++) { await phoneMore.locator('#next').tap(); await phoneMore.waitForTimeout(200); }      // on to the next chapter
+  ok('phone: the card the page shows before a chapter takes no place in the history', await phoneMore.locator('#chapterCard').isVisible() && !!(await st(phoneMore)).card && await depth() === d0, JSON.stringify([(await st(phoneMore)).card, await depth() - d0]));
+  await phoneMore.context().close();
   const phonePics = await open('#step=base-020', { width: 390, height: 844 }, { isMobile: true, hasTouch: true }, 'steps.pics.json');
   await settled(phonePics);
   await phonePics.locator('#photos button').first().scrollIntoViewIfNeeded();

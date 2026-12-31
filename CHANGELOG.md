@@ -6,6 +6,20 @@ rules and the file formats can still change between releases.
 
 ## [Unreleased]
 
+### Added
+
+- The text of a step says at its lower edge when it goes on below what is seen, and when a warning waits there. A tap or
+  click goes on, or to the warning.
+- The back button of a phone or a browser closes a large picture, the contents, the settings, the questions or a card
+  the reader opened, instead of leaving the manual.
+- A swipe turns the pictures of a step.
+
+### Fixed
+
+- On a narrow screen a name beside the picture no longer lies on a quantity label.
+- On a narrow screen the button of a chapter card no longer covers part names; the card shows when its list goes on.
+- On a phone held upright the arrows of a large picture stand below it, not on it.
+
 ## [0.1.0] - 2026-12-31
 
 The first numbered release.
