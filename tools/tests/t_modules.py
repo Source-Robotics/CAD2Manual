@@ -495,7 +495,8 @@ def cables():
     """A cable is drawn from the step or the action that names it, in the order of the rules; one that no step names is said."""
     way = [[0, 0, 20], [0, -20, 20], [0, -20, 60]]
     lay = [{"rule": "cable", "id": "power", "name": "Power cable", "label": "to the plug", "colour": "#c8372d", "d": 4, "points": way, "on": "base-1"},
-           {"rule": "cable", "id": "power-end", "name": "Power cable", "points": [way[-1], [30, -20, 60]], "on": "base-1", "continues": "power", "new part": True, "held": True},
+           {"rule": "cable", "id": "power-end", "name": "Power cable", "points": [way[-1], [30, -20, 60]], "on": "base-1", "continues": "power", "new part": True, "held": True,
+            "pair": "#22252b", "twist": 12, "plug at end": [5, 6, 7], "plug colour": "#ece8dc", "side at start": [0, 0, 1], "side at end": [0, 2, 0]},
            {"rule": "cable", "id": "spare", "name": "Spare cable", "points": way, "on": "base-1"}]
     p = planned("cables", *slide(), rules=lay + [{"rule": "step", "part": "base-1", "cables": ["power"]},
                                                  {"rule": "action", "title": "Lead the cable on", "text": "Lead it on.", "after": "M3_12mm-1", "cables": ["power-end"]}])
@@ -503,6 +504,8 @@ def cables():
     need([c["id"] for c in p.doc["cables"]] == ["power", "power-end"] and p.doc["cables"][1]["continues"] == "power" and [(c.get("new part"), c.get("held")) for c in p.doc["cables"]] == [(None, None), (True, True)], p.doc["cables"])
     a, b = p.doc["cables"]
     need((a["d"], a["colour"], a["label"], a["on"], a["points"]) == (4, "#c8372d", "to the plug", "base-1", way) and b["d"] == 3 and "label" not in b, p.doc["cables"])
+    need((b["pair"], b["twist"], b["plug at end"], b["plug colour"]) == ("#22252b", 12, [5, 6, 7], "#ece8dc") and not any(f in a for f in ("pair", "twist", "plug at start", "plug at end", "plug colour")) and "plug at start" not in b, p.doc["cables"])
+    need((b["side at start"], b["side at end"]) == ([0, 0, 1], [0, 2, 0]) and not any(f in a for f in ("side at start", "side at end")), p.doc["cables"])
     need(rule(p, id="power")[0] == "applied" and rule(p, id="spare")[0] == "not applied" and "no step lays" in rule(p, id="spare")[1], rule(p, id="spare"))
     plain = planned("cables", rules=[])
     need("cables" not in plain.doc and "cover" not in plain.doc and not any("cables" in s for s in plain.steps), "nothing was asked for")
@@ -514,7 +517,12 @@ def cables_wrong():
     good = {"rule": "cable", "id": "c", "name": "Cable", "points": [[0, 0, 0], [0, 0, 30]], "on": "base-1"}
     bad = [(dict(good, id="No Good"), "an \"id\""), (dict(good, name=" "), "a \"name\""), (dict(good, on="nothing-1"), "\"on\" is"), (dict(good, points=[[0, 0, 0]]), "\"points\""),
            (dict(good, points=[[0, 0, 0], [0, 0, 0]]), "same place"), (dict(good, d=0), "thickness"), (dict(good, colour="red"), "\"colour\""),
-           (dict(good, **{"label at": 2}), "\"label at\""), (dict(good, wire=1), "no field"), (dict(good, **{"new part": "yes"}), "\"new part\""), (dict(good, held=1), "\"held\""), (dict(good, continues="nobody"), "no other cable"), (dict(good, continues="c"), "no other cable")]
+           (dict(good, **{"label at": 2}), "\"label at\""), (dict(good, wire=1), "no field"), (dict(good, **{"new part": "yes"}), "\"new part\""), (dict(good, held=1), "\"held\""), (dict(good, continues="nobody"), "no other cable"), (dict(good, continues="c"), "no other cable"),
+           (dict(good, pair="black"), "\"pair\""), (dict(good, twist=12), "\"twist\""), (dict(good, pair="#22252b", twist=1), "\"twist\""), (dict(good, **{"plug at end": [5, 6]}), "\"plug at end\""),
+           (dict(good, **{"plug at start": [5, 0, 7]}), "\"plug at start\""), (dict(good, **{"plug colour": "#ece8dc"}), "\"plug colour\" is the colour"), (dict(good, **{"plug at end": [5, 6, 7], "plug colour": "white"}), "\"plug colour\" is written"),
+           (dict(good, pair="#22252b", **{"side at start": [0, 1]}), "\"side at start\" is a direction"), (dict(good, pair="#22252b", **{"side at end": [0, 0, 0]}), "\"side at end\" is a direction"),
+           (dict(good, **{"side at start": [0, 1, 0]}), "the cable has neither"), (dict(good, **{"plug at start": [5, 6, 7], "side at end": [0, 1, 0]}), "the cable has neither"),
+           (dict(good, pair="#22252b", **{"side at end": [0, 0.1, 5]}), "runs along the cable")]
     step = {"rule": "step", "part": "base-1", "cables": ["c"]}
     errors = read("cables-wrong", slide(), [good, step])
     need(errors == [None, None], errors)
@@ -529,9 +537,23 @@ def cover_page():
     links = [{"url": "https://example.org/parts", "text": "Parts list"}]
     p = planned("cover", *slide(), rules=[{"rule": "cover", "links": links, "tips": ["Red cables carry power."]}, {"rule": "cover", "links": links + [{"url": "https://example.org/files", "text": "Print files"}]}])
     need(p.doc["cover"] == {"links": links + [{"url": "https://example.org/files", "text": "Print files"}], "tips": ["Red cables carry power."]}, p.doc.get("cover"))
-    for r, word in (({"rule": "cover"}, "needs"), ({"rule": "cover", "tips": "one"}, "list of sentences"), ({"rule": "cover", "links": [{"url": "nothing", "text": "x"}]}, "link")):
+    for r, word in (({"rule": "cover"}, "needs"), ({"rule": "cover", "tips": "one"}, "list of sentences"), ({"rule": "cover", "links": [{"url": "nothing", "text": "x"}]}, "link"),
+                    ({"rule": "cover", "view": "front"}, "direction"), ({"rule": "cover", "links": links, "view": [0, 0, 0]}, "direction"), ({"rule": "cover", "view": [1, 0]}, "direction"),
+                    ({"rule": "cover", "note": ""}, "notice"), ({"rule": "cover", "note": ["a list"]}, "notice"), ({"rule": "cover", "links": links, "note": "  "}, "notice")):
         error = read("cover", None, [r])[0]
         need(word in (error or ""), (r, error))
+    # "view": the side the finished machine is seen from on that page. Alone it is a rule too; of several, the last one said counts.
+    p = planned("cover", *slide(), rules=[{"rule": "cover", "view": [-1, 0, 0.5]}])
+    need(p.doc["cover"] == {"view": [-1.0, 0.0, 0.5]} and all(r["state"] == "applied" for r in p.report["rules"]), (p.doc.get("cover"), p.report["rules"]))
+    p = planned("cover", *slide(), rules=[{"rule": "cover", "links": links, "view": [1, 2, 3]}, {"rule": "cover", "tips": ["Red cables carry power."]}, {"rule": "cover", "view": [0, -1, 0]}])
+    need(p.doc["cover"] == {"links": links, "tips": ["Red cables carry power."], "view": [0.0, -1.0, 0.0]}, p.doc.get("cover"))
+    need("view" not in planned("cover", *slide(), rules=[{"rule": "cover", "links": links}]).doc["cover"], "no view said, none written")
+    # "note": the notice at the top of that page. Alone it is a rule too; of several, the last one said counts; none said, none written.
+    p = planned("cover", *slide(), rules=[{"rule": "cover", "note": " A first version. "}])
+    need(p.doc["cover"] == {"note": "A first version."} and all(r["state"] == "applied" for r in p.report["rules"]), (p.doc.get("cover"), p.report["rules"]))
+    p = planned("cover", *slide(), rules=[{"rule": "cover", "links": links, "note": "Old."}, {"rule": "cover", "note": "New."}])
+    need(p.doc["cover"] == {"links": links, "note": "New."}, p.doc.get("cover"))
+    need("note" not in planned("cover", *slide(), rules=[{"rule": "cover", "links": links}]).doc["cover"], "no note said, none written")
 
 
 @case

@@ -93,8 +93,8 @@ Two more come from your rules:
 
 | Field | Meaning |
 |---|---|
-| `cover` | `links` (each with `url` and `text`) and `tips` (sentences) for the first page and the help of the page |
-| `cables` | the cables that steps lay, each with `id`, `name`, `points` (CAD millimetres), `d` (thickness), `colour`, `on` (the unit it moves with) and, where it applies, `label`, `label at`, `continues`, `instead of`, `new part` and `held` |
+| `cover` | `links` (each with `url` and `text`) and `tips` (sentences) for the first page and the help of the page; `view` (`[x, y, z]`, CAD axes), the side the finished machine is seen from in the picture of the first page; `note`, a notice of one or two sentences at the top of that page |
+| `cables` | the cables that steps lay, each with `id`, `name`, `points` (CAD millimetres), `d` (thickness), `colour`, `on` (the unit it moves with) and, where it applies, `label`, `label at`, `continues`, `instead of`, `new part`, `held`, `pair`, `twist`, `plug at start`, `plug at end`, `plug colour`, `side at start` and `side at end` |
 
 **Chapters**
 

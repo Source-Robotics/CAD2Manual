@@ -30,7 +30,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildPlayer, createServer, listen, started } from '../player/serve.mjs';
-import { linksOf, manualState, seriousFlags } from '../player/src/plan.js';
+import { coverNote, coverView, linksOf, manualState, seriousFlags } from '../player/src/plan.js';
 import { OF_A_MANUAL, cleanLook, lookProblems } from '../player/src/look.js';
 import { pictureData } from './browser.mjs';
 
@@ -55,9 +55,11 @@ export function readerSteps(doc, { final = false, title = '', logo = null } = {}
   const look = cleanLook(doc.look, OF_A_MANUAL);
   if (Object.keys(look).length) out.look = look;
   const tips = isObject(doc.cover) && Array.isArray(doc.cover.tips) ? doc.cover.tips : [], links = isObject(doc.cover) ? linksOf(doc.cover).map((x) => pick(x, ['url', 'text'])) : [];
-  if (tips.length || links.length) out.cover = { ...(links.length ? { links } : {}), ...(tips.length ? { tips } : {}) };
-  return { ...out, ...pick(doc, ['names']), chapters: (doc.chapters || []).map((c) => pick(c, ['id', 'title', 'context', 'result', 'optional'])), steps,
-    ...(Array.isArray(doc.cables) ? { cables: doc.cables.map((c) => pick(c, ['id', 'name', 'd', 'colour', 'on', 'label', 'label at', 'continues', 'instead of', 'new part', 'held', 'points'])) } : {}) };
+  const view = coverView(doc);                         // the side the finished machine is seen from, when the manual says one
+  const note = coverNote(doc);                         // the notice at the top of the first page
+  if (tips.length || links.length || view || note) out.cover = { ...(links.length ? { links } : {}), ...(tips.length ? { tips } : {}), ...(view ? { view } : {}), ...(note ? { note } : {}) };
+  return { ...out, ...pick(doc, ['names']), chapters: (doc.chapters || []).map((c) => pick(c, ['id', 'title', 'context', 'result', 'optional', 'instead of'])), steps,
+    ...(Array.isArray(doc.cables) ? { cables: doc.cables.map((c) => pick(c, ['id', 'name', 'd', 'colour', 'pair', 'twist', 'plug at start', 'plug at end', 'plug colour', 'side at start', 'side at end', 'on', 'label', 'label at', 'continues', 'instead of', 'new part', 'held', 'points'])) } : {}) };
 }
 
 /** parts.json for readers: what the page reads. */
@@ -218,11 +220,10 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
   }
   for (const text of lookProblems(doc.look)) notes.push(`${text}: it is left out`);
   const look = cleanLook(doc.look, OF_A_MANUAL), ground = look.ground === 'page' ? undefined : look.ground;
-  if (look.theme || ground) {                       // the page is dark from its first moment, not only when the steps file has come
-    const page = files.get('index.html').toString('utf8'), top = '<html lang="en">';
-    if (!page.includes(top)) stop('index.html of the page does not start the way it should');
-    files.set('index.html', Buffer.from(page.replace(top, `<html lang="en"${look.theme ? ` data-theme="${look.theme}"` : ''}${ground ? ` data-ground="${ground}"` : ''}>`)));
-  }
+  // the page is dark from its first moment, not only when the steps file has come; and it knows that it is for readers: no link can turn on the review or show another steps file in it
+  const page = files.get('index.html').toString('utf8'), top = '<html lang="en">';
+  if (!page.includes(top)) stop('index.html of the page does not start the way it should');
+  files.set('index.html', Buffer.from(page.replace(top, `<html lang="en" data-edition="reader"${look.theme ? ` data-theme="${look.theme}"` : ''}${ground ? ` data-ground="${ground}"` : ''}>`)));
   const state = manualState(doc);
   if (!final && state.proposed) notes.push(`${state.proposed} of ${state.total} steps are not approved: the page says "proposal". With --final it does not`);
   if (final && state.doubts) notes.push(`${state.doubts} step(s) still have an open doubt, which --final hides: ${doc.steps.map((s, i) => [s, i + 1]).filter(([s]) => s.status !== 'approved' && seriousFlags(s).length).map(([, n]) => n).join(', ')}`);
@@ -235,7 +236,7 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
   }
 
   // ---- write it
-  if (fs.existsSync(path.join(out, 'data'))) fs.rmSync(path.join(out, 'data'), { recursive: true });
+  if (fs.existsSync(path.join(out, 'data'))) fs.rmSync(path.join(out, 'data'), { recursive: true, maxRetries: 8, retryDelay: 100 });      // Windows: a virus scanner may still hold a file for a moment
   for (const [f, bytes] of files) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.writeFileSync(path.join(out, f), bytes); }
   const all = [...files.values()], photo = (f) => /\.(png|jpe?g|webp)$/i.test(f);
   return {

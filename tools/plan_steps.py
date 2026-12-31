@@ -208,13 +208,30 @@ RULES: <work>/review/rules.json
                                                                      "new part": true counts such a piece all the same (an extension
                                                                      that is plugged on). "held": true: the end away from the part
                                                                      stays in its place while the part comes in, and what leads the
-                                                                     cable on there is in the picture from the start. The way is taken as it is said: whether it
-                                                                     is free is not checked
-    {"rule": "cover", "links": [{"url": "https://...", "text": "..."}, ...], "tips": ["one sentence", ...]}
-                                                                     the first page of the manual: web pages for the whole project
-                                                                     (parts list, print files), and tips of this manual
+                                                                     cable on there is in the picture from the start. "pair":
+                                                                     "#d8232f" draws two wires side by side, each "d" thick, the
+                                                                     first in "colour" and the second in this one; "twist": 12
+                                                                     winds them around each other once in that many mm.
+                                                                     "plug at start" and "plug at end": [width, thickness, length]
+                                                                     in mm draw a housing at that end of the way, its length back
+                                                                     along the cable, in "plug colour" (else off-white). "side at
+                                                                     start" and "side at end": [x, y, z] say on which side of the
+                                                                     cable the first wire of a pair lies at that end, and along
+                                                                     which the width of a plug runs. The way is
+                                                                     taken as it is said: whether it is free is not checked
+    {"rule": "cover", "links": [{"url": "https://...", "text": "..."}, ...], "tips": ["one sentence", ...], "view": [x, y, z],
+     "note": "one or two sentences"}                                 the first page of the manual: web pages for the whole project
+                                                                     (parts list, print files), and tips of this manual. "view":
+                                                                     the side the finished machine is seen from in the picture
+                                                                     of that page, in CAD axes (else the usual side). "note": a
+                                                                     notice at the top of that page, for example that the manual
+                                                                     is a first version
     {"rule": "last", "part": "<part>"}                               it goes on as late as its chapter allows
-    {"rule": "optional", "units": [unit ids], "after": "<chapter>", "title": "...", "condition": "one sentence"}
+    {"rule": "optional", "units": [unit ids], "after": "<chapter>", "title": "...", "condition": "one sentence",
+     "instead of": "<title of a chapter rule>"}                      "instead of": only when its parts take the place of
+                                                                     that chapter's parts
+    {"rule": "chapter", "units": [unit ids], "after": "<chapter>", "title": "..."}
+                                                                     a chapter of its own that everybody builds
     {"rule": "start", "part": "<part>"}                              the build starts with this part (and with its chapter)
     {"rule": "motors", "calibrate": true | false}                    every motor that carries its own driver board is put together with
                                                                      it on the bench: a "module" per motor; with "calibrate" they are
@@ -279,6 +296,17 @@ MODULES, ACTIONS, PARTS THAT GO ON LAST, OPTIONAL CHAPTERS (the owner's way of b
     For the rest of the manual the optional parts are not there: what tells its steps apart ("the only one of its name",
     "(1 of 2)", "onto the ...") is worked out without them, so adding an optional chapter changes no title outside it,
     and the question about the chapter order shows the chapters of the normal build only.
+  - "chapter" (a cover plate that every machine gets, at the place where the owner fits it): the units are taken out of
+    the normal build and built in a chapter of their own directly after the chapter named, exactly as an optional
+    chapter is, with a module inside it built on the bench directly before. But everybody builds it: the chapter carries
+    no "optional", its parts stay, the chapters after it show them and their steps are checked against them.
+  - "instead of", in an "optional" rule: the title of a "chapter" rule. The optional parts take the place of that
+    chapter's parts (a tool where the cover plate sits: who wants the tool takes the plate off). While the optional
+    chapter is built those parts are not there: its steps are not checked against them, and its context leaves out
+    the chapters that built and mounted them. The chapter carries "instead of": those chapter ids; readers leave its
+    parts out of the picture of the finished machine, which shows the normal build. Not applied when no "chapter" rule
+    has that title, or when that chapter comes later in the manual (the optional chapter is then built with everything
+    in place, and the rule says so).
 
 FIRST PLAN. While rules.json holds nothing about how the thing is built (no file, or only names, screws, tools, texts and settled doubts:
   NOT_THE_ORDER) the questions also ask the general things that decide a manual, each only where the model has what it is
@@ -1469,7 +1497,7 @@ TOPICS = {
 }
 BELT_WHEN = TOPICS["belt"]
 INSERT_WHERE = TOPICS["inserts"]
-RULE_KINDS = ("before", "name", "chapter order", "screw", "build", "pre-assembly", "accept", "overlap meant", "step",
+RULE_KINDS = ("before", "name", "chapter order", "screw", "build", "pre-assembly", "accept", "overlap meant", "step", "chapter",
               "belt", "inserts", "tools", "screw heads", "thread as drawn", "thread as named", "no lesson", "sides",
               "module", "action", "last", "optional", "start", "motors", "covers last", "cable", "cover")
 # Rules that do not say how the thing is built: with only these in rules.json the general questions of a first plan are still open.
@@ -1689,6 +1717,7 @@ def rules_from_answer(qid, ans, cad="SolidWorks"):
 PICTURES = "pictures"                                    # the folder of the work folder that holds the owner's own pictures
 PICTURE_TYPES = (".png", ".jpg", ".jpeg", ".webp")
 VIEW_RULE = "\"view\" is a direction, three numbers in CAD axes: with [1, 0, 0] the reader looks from the +x side"
+NOTE_RULE = "\"note\" of a cover rule is a text, one or two sentences: the notice at the top of the first page"
 
 
 def is_picture(path):
@@ -1736,7 +1765,8 @@ def links_of(said):
     return [{"url": x["url"].strip(), "text": x.get("text", "").strip()} for x in said], None
 
 
-CABLE_FIELDS = {"rule", "why", "by", "id", "name", "label", "label at", "colour", "d", "points", "on", "continues", "instead of", "new part", "held"}
+CABLE_FIELDS = {"rule", "why", "by", "id", "name", "label", "label at", "colour", "d", "points", "on", "continues", "instead of", "new part", "held",
+                "pair", "twist", "plug at start", "plug at end", "plug colour", "side at start", "side at end"}
 
 
 def cable_of(r, units):
@@ -1758,15 +1788,33 @@ def cable_of(r, units):
         return None, "two neighbours in \"points\" are the same place"
     if not num(r.get("d", 3)) or not 0.3 <= r.get("d", 3) <= 60:
         return None, "\"d\" is the thickness of the cable in mm, 0.3 to 60"
-    if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(r.get("colour") or "#3b4048")):
-        return None, "\"colour\" is written like \"#d0342c\""
+    for f in ("colour", "pair", "plug colour"):
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(r.get(f) or "#3b4048")):
+            return None, "\"%s\" is written like \"#d0342c\"" % f
+    if "twist" in r and not (num(r["twist"]) and 2 <= r["twist"] <= 1000 and r.get("pair")):
+        return None, "\"twist\" is the length in mm, 2 to 1000, in which the two wires of a \"pair\" wind around each other once"
+    for f in ("plug at start", "plug at end"):
+        if f in r and not (isinstance(r[f], list) and len(r[f]) == 3 and all(num(x) and 0.5 <= x <= 200 for x in r[f])):
+            return None, "\"%s\" is the housing at that end of the way: [width, thickness, length] in mm, each 0.5 to 200" % f
+    if r.get("plug colour") and not ("plug at start" in r or "plug at end" in r):
+        return None, "\"plug colour\" is the colour of a plug: say \"plug at start\" or \"plug at end\" too"
+    for f, plug, a, b in (("side at start", "plug at start", pts[0], pts[1]), ("side at end", "plug at end", pts[-1], pts[-2])):
+        if f not in r:
+            continue
+        if not (isinstance(r[f], list) and len(r[f]) == 3 and all(num(x) for x in r[f]) and float(np.linalg.norm(r[f])) > 0.01):
+            return None, "\"%s\" is a direction [x, y, z]: the side of the cable on which the first wire of a \"pair\" lies at that end, and along which the width of a plug runs" % f
+        if not (r.get("pair") or plug in r):
+            return None, "\"%s\" turns the two wires of a \"pair\" or the plug at that end: the cable has neither" % f
+        along = np.subtract(b, a) / float(np.linalg.norm(np.subtract(b, a)))
+        if abs(float(np.dot(along, r[f])) / float(np.linalg.norm(r[f]))) > 0.98:
+            return None, "\"%s\" runs along the cable at that end: give a direction across it" % f
     if "label at" in r and not (num(r["label at"]) and 0 <= r["label at"] <= 1):
         return None, "\"label at\" says where along the cable the label points: 0 is its start, 1 its end"
     for f, what in (("new part", "a piece that leads another on and is a part of its own all the same"), ("held", "a cable whose other end stays where it is while the part it starts at comes in")):
         if f in r and r[f] is not True:
             return None, "\"%s\" is true for %s; else leave it out" % (f, what)
     out = {"id": r["id"], "name": str(r["name"]).strip(), "d": r.get("d", 3), "colour": str(r.get("colour") or "#3b4048"), "on": r["on"]}
-    for f in ("label", "label at", "continues", "instead of"):
+    for f in ("label", "label at", "continues", "instead of", "pair", "twist", "plug at start", "plug at end", "plug colour", "side at start", "side at end"):
         if r.get(f) not in (None, ""):
             out[f] = r[f].strip() if isinstance(r[f], str) else r[f]
     out.update((f, True) for f in ("new part", "held") if r.get(f))
@@ -2131,25 +2179,35 @@ class Rules:
                     it["links"], it["error"] = links_of(r["links"])
                 if "tips" in r and not it["error"] and not (isinstance(r["tips"], list) and r["tips"] and all(isinstance(x, str) and x.strip() for x in r["tips"])):
                     it["error"] = "\"tips\" is a list of sentences"
-                if not it["error"] and not ("links" in r or "tips" in r):
-                    it["error"] = "a cover rule needs \"links\" or \"tips\": what the first page of the manual shows"
+                if "view" in r and not it["error"] and not is_direction(r["view"]):
+                    it["error"] = VIEW_RULE
+                if "note" in r and not it["error"] and not (isinstance(r["note"], str) and r["note"].strip()):
+                    it["error"] = NOTE_RULE
+                if not it["error"] and not ("links" in r or "tips" in r or "view" in r or "note" in r):
+                    it["error"] = "a cover rule needs \"links\", \"tips\", \"view\" or \"note\": what the first page of the manual shows"
             elif k == "last":
                 ref = r.get("part") or r.get("unit")
                 it["units"] = self.units_of(ref)
                 if not it["units"]:
                     it["error"] = none % ref
-            elif k == "optional":
+            elif k in ("optional", "chapter"):
+                what = "an optional chapter" if k == "optional" else "a chapter of its own"
                 us = [x for x in r["units"] if isinstance(x, str)] if isinstance(r.get("units"), list) else []
                 gone = [u for u in us if u not in self.units]
                 found, bad = self.chapters_in([r.get("after")]) if isinstance(r.get("after"), str) else ([], [r.get("after")])
                 if not us or gone:
-                    it["error"] = ("an optional chapter needs \"units\": the unit ids of its parts and screws" if not us else none % gone[0])
+                    it["error"] = ("%s needs \"units\": the unit ids of its parts and screws" % what if not us else none % gone[0])
                 elif bad or not found:
                     it["error"] = "\"after\" must name the chapter it follows; the chapters of the model are: %s" % ", ".join(chapter_title(c) for c in self.chapters)
                 elif not str(r.get("title") or "").strip():
-                    it["error"] = "an optional chapter needs a \"title\" (\"Tool flange\")"
-                elif not str(r.get("condition") or "").strip():
+                    it["error"] = "%s needs a \"title\" (\"Tool flange\")" % what
+                elif k == "optional" and not str(r.get("condition") or "").strip():
                     it["error"] = "an optional chapter needs a \"condition\": one sentence that says when it is built (\"Only if you build the machine without the tool.\")"
+                elif k == "chapter" and ("condition" in r or "instead of" in r):
+                    it["error"] = ("everybody builds a \"chapter\": it has no \"%s\". A chapter that is built only then is {\"rule\": \"optional\", ...}"
+                                   % ("condition" if "condition" in r else "instead of"))
+                elif "instead of" in r and not (isinstance(r["instead of"], str) and r["instead of"].strip()):
+                    it["error"] = "\"instead of\" is the title of a \"chapter\" rule: the chapter whose parts this one takes the place of"
                 else:
                     it["units"], it["after"] = list(dict.fromkeys(us)), found[0]
             else:
@@ -2278,8 +2336,9 @@ class Rules:
             k = it["rule"]["rule"]
             if it["error"]:
                 continue
-            if k == "optional":
+            if k in ("optional", "chapter"):
                 mine = set(it["units"])
+                this = "this optional chapter" if k == "optional" else "this chapter"
                 inside = []
                 for m in mods:
                     if m["error"] or not mine & set(m["own"]):
@@ -2289,12 +2348,12 @@ class Rules:
                     cont = next((x["name"] for x in mods if not x["error"] and (x.get("base_module") or "").lower() == m["name"].lower()
                                  and not set(x["own"]) <= mine), None)
                     if out or cont:
-                        it["error"] = ("the module %r is only partly in this optional chapter (%s is not in \"units\"): a module is built in one "
+                        it["error"] = ("the module %r is only partly in %s (%s is not in \"units\"): a module is built in one "
                                        "place, so list all of its units here, with the module it continues, or none" % (
-                                           m["name"], out[0] if out else "the module %r that continues it" % cont))
+                                           m["name"], this, out[0] if out else "the module %r that continues it" % cont))
                     elif m["rule"].get("when") == "first":
-                        it["error"] = ("the module %r is to be built first (\"when\": \"first\"), but its parts belong to this optional chapter: "
-                                       "take \"when\" out of the module rule; it is then built directly before this chapter" % m["name"])
+                        it["error"] = ("the module %r is to be built first (\"when\": \"first\"), but its parts belong to %s: "
+                                       "take \"when\" out of the module rule; it is then built directly before this chapter" % (m["name"], this))
                     else:
                         inside.append(m)
                     if it["error"]:
@@ -2303,17 +2362,25 @@ class Rules:
                 if it["error"]:
                     pass
                 elif clash is not None:
-                    it["error"] = "%s is already in the optional chapter %r: a part is built in one place only" % (clash, taken[clash])
+                    it["error"] = "%s is already in the %schapter %r: a part is built in one place only" % (clash, taken[clash][1], taken[clash][0])
                 else:
                     it["modules"] = [m["name"] for m in inside]
                     for u in it["units"]:
-                        taken[u] = str(it["rule"]["title"]).strip()
+                        taken[u] = (str(it["rule"]["title"]).strip(), "optional " if k == "optional" else "")
             elif k == "action" and it["rule"].get("show"):
                 names = {x["name"].lower() for x in mods}
                 wrong = [x for x in it["rule"]["show"] if x.strip().lower() not in names]
                 if wrong:
                     it["error"] = "\"show\" names %s, which is not the name of a module rule (the modules are: %s)" % (
                         ", ".join(repr(x) for x in wrong), ", ".join(x["name"] for x in mods) or "none")
+        # "instead of": the optional chapter takes the place of a chapter that everybody builds, named by its title
+        kept = {str(it["rule"]["title"]).strip().lower(): it for it in self.items if it["rule"]["rule"] == "chapter" and not it["error"]}
+        for it in self.items:
+            if it["rule"]["rule"] == "optional" and not it["error"] and "instead of" in it["rule"]:
+                it["instead"] = kept.get(it["rule"]["instead of"].strip().lower())
+                if it["instead"] is None:
+                    it["error"] = "\"instead of\" names %r, which is not the title of a \"chapter\" rule (%s)" % (it["rule"]["instead of"], ", ".join(
+                        repr(str(x["rule"]["title"]).strip()) for x in kept.values()) or "there is none")
 
     def of(self, *kinds):
         return [it for it in self.items if it["rule"]["rule"] in kinds and not it["error"]]
@@ -2403,7 +2470,7 @@ class Planner:
         # the parts of an optional chapter are not there when the rest is built: a screw of the normal build that is
         # drawn through such a part too (a cover plate drawn where the tool sits) is grouped, planned and named by
         # the other parts of its stack alone. A screw that passes through nothing else is left as it is.
-        opt = {u for it in self.rules.of("optional") for u in it["units"]}
+        opt = {u for it in self.rules.of("optional", "chapter") for u in it["units"]}
         for uid, f in (self.fast.items() if opt else ()):
             rest = [e for e in f["stack"] if e["unit"] not in opt]
             if uid in opt or not rest or len(rest) == len(f["stack"]):
@@ -2419,7 +2486,7 @@ class Planner:
         # chapter stays in the stack: the screw then waits for it in vain and the step says so.
         if opt:
             pos = {c: i for i, c in enumerate(self.chapter_order())}
-            for it in self.rules.of("optional"):
+            for it in self.rules.of("optional", "chapter"):
                 mine = set(it["units"])
                 solid = [u for u in it["units"] if u not in self.hard]
 
@@ -2643,7 +2710,7 @@ class Planner:
         """The motors that carry their own board: [{"motor", "units", "label"}]. What is screwed on such a motor through the
         board belongs to it (the board, a spacer or a sensor between them, the screws), and small parts that touch nothing
         else (a magnet on its shaft). Not a motor whose stack holds something of the housing: that one cannot be prepared."""
-        found, opt = {}, {u for it in self.rules.of("optional", "module") for u in list(it.get("units") or []) + [it.get("base_unit")]}
+        found, opt = {}, {u for it in self.rules.of("optional", "chapter", "module") for u in list(it.get("units") or []) + [it.get("base_unit")]}
         for gr in self.sgroups:
             order = [m for m in gr["order"] if m not in self.hard]
             motors = [m for m in gr["members"] if self.kind.get(m) == "motor"]
@@ -2699,7 +2766,7 @@ class Planner:
                 x["stands_for"] = it
             self.general.append((it, made, "the model has no motor that carries its own board"))
         for it in R.of("covers last")[-1:]:
-            told = {u for x in R.of("module", "optional") for u in list(x.get("units") or []) + [x.get("base_unit")]} | {u for x, made, _ in self.general for y in made for u in y["rule"].get("units", ())}
+            told = {u for x in R.of("module", "optional", "chapter") for u in list(x.get("units") or []) + [x.get("base_unit")]} | {u for x, made, _ in self.general for y in made for u in y["rule"].get("units", ())}
             told |= {u for x in R.of("last") for u in x["units"]}
             made = [R.add({"rule": "last", "part": u}, it["source"], it["question"]) for u in self.closers() if u not in told]
             for x in made:
@@ -2714,8 +2781,9 @@ class Planner:
         reported as not applied (with every module that continues it) and the plan stays as it was."""
         R = self.rules
         self.rule_last = {u: it for it in R.of("last") for u in it["units"]}
-        self.rule_optional = R.of("optional")
+        self.rule_optional = R.of("optional", "chapter")      # the chapters of their own: optional ones, and those that everybody builds ("chapter")
         self.opt_units = {u: it for it in self.rule_optional for u in it["units"]}
+        self.opt_only = {u for u, it in self.opt_units.items() if it["rule"]["rule"] == "optional"}     # not there for the rest of the manual
         self.opt_members = {}                               # screw group -> its stack without the optional parts
         for gi, gr in enumerate(self.sgroups if self.opt_units else []):
             if not any(u in self.opt_units for u in gr["units"]) and any(m in self.opt_units for m in gr["members"]):
@@ -2731,7 +2799,7 @@ class Planner:
 
         def chapter_id(name, prefix=""):
             cid = prefix + slug(name)
-            if not prefix and (cid in reserved or re.search(r"-sub\d+$", cid) or cid.startswith(("prep-", "optional-", "module-"))):
+            if not prefix and (cid in reserved or re.search(r"-sub\d+$", cid) or cid.startswith(("prep-", "optional-", "chapter-", "module-"))):
                 cid = "module-" + cid
             base, n = cid, 1
             while cid in reserved:
@@ -2793,7 +2861,7 @@ class Planner:
                 del self.rule_last[u]
         for it in R.of("action"):
             self.actions.append({"it": it, "rank": rank[id(it)], "chapter": None if "after" in it["rule"] else chapter_id(str(it["rule"]["title"]))})
-        self.opt_chapter = {id(it): chapter_id(str(it["rule"]["title"]), "optional-") for it in self.rule_optional}
+        self.opt_chapter = {id(it): chapter_id(str(it["rule"]["title"]), it["rule"]["rule"] + "-") for it in self.rule_optional}
 
     def _module_problem(self, it, own, inner, held=()):
         """Why the units of a module rule cannot be built and moved as one body, in words the owner can act on; or None."""
@@ -3053,18 +3121,36 @@ class Planner:
                     seen[u].append(r["chapter"])
 
     def optional_after(self, dch):
-        """The owner's optional chapters that follow the designer chapter `dch`: built here, against
-        what is there now, and taken away again: no later chapter shows them or is checked against them."""
+        """The owner's chapters of their own that follow the designer chapter `dch`, built here against what is there now.
+        An optional one is taken away again: no later chapter shows it or is checked against it. One that everybody
+        builds ("chapter") stays. An optional one that is built "instead of" such a chapter is built without that
+        chapter's parts: they are not there for its checks, and its context leaves out the chapters that list them."""
         for it in self.rule_optional:
             if it["after"] != dch or id(it) in self.opt_done:
                 continue
             self.opt_done.add(id(it))
             r = it["rule"]
+            keep, other = r["rule"] == "chapter", it.get("instead")
+            if other is not None and id(other) not in self.opt_done:      # the chapter is built all the same, as any optional chapter is
+                Rules.mark(it, False, "the chapter %r, whose place it takes, comes later in the manual: an optional chapter can only take the place "
+                                      "of what is built before it. Nothing is taken away for it" % str(other["rule"]["title"]).strip())
+                other = None
             units = [u for u in self.ids if u in set(it["units"]) and u not in self.placed]
             cid = self.opt_chapter[id(it)]
-            self.chapters.append({"id": cid, "title": str(r["title"]).strip(), "context": [c["id"] for c in self.chapters if not c.get("optional")],
-                                  "designer": dch, "bench": False, "optional": str(r["condition"]).strip()})
+            away = set(other["units"]) if other is not None else set()
+            without = list(dict.fromkeys(x["chapter"] for x in self.records if away.intersection(x["units"])))
+            ch = {"id": cid, "title": str(r["title"]).strip(), "context": [c["id"] for c in self.chapters if not c.get("optional") and c["id"] not in without],
+                  "designer": dch, "bench": False}
+            if not keep:
+                ch["optional"] = str(r["condition"]).strip()
+            if without:
+                ch["instead of"] = without
+            self.chapters.append(ch)
             saved = (self.mask.copy(), self.eligible, self.scope, self.overdue, self.todo)
+            if away:                                        # what it takes the place of is not there while it is built
+                mask = self.mask.copy()
+                mask[[self.idx[u] for u in away]] = False
+                self.reset_view(mask)
             self.eligible, self.scope, self.overdue, self.opt_now = set(units), list(units), set(), True
             self.run_chapter(cid, [u for u in units if u not in self.hard], can_defer=False)
             self.opt_now = False
@@ -3076,7 +3162,7 @@ class Planner:
                 self.records[-1]["flags"].append("FORCED: not everything these screws go through is there in this optional chapter (missing: %s)" % ", ".join(
                     m for m in sorted(self.sgroups[gi]["members"]) if not self.mask[self.idx[m]]))
             mask, self.eligible, self.scope, self.overdue, self.todo = saved
-            self.reset_view(mask)
+            self.reset_view(self.mask.copy() if keep else mask)       # everybody builds it: its parts stay
             Rules.mark(it, True)
 
     # ------------------------------------------------------------------ names
@@ -5642,7 +5728,7 @@ def build_steps(p, records, chapters):
     count_all = Counter(p.label(u) for u in p.ids if u not in p.hard)
     # the parts of optional chapters are not there for the normal build: a name that exists once without them is still
     # "the only one" for its steps (the tool's coupler, although the optional cover plate has the same coupler)
-    count_plain = Counter(p.label(u) for u in p.ids if u not in p.hard and u not in p.opt_units) if p.opt_units else count_all
+    count_plain = Counter(p.label(u) for u in p.ids if u not in p.hard and u not in p.opt_only) if p.opt_only else count_all
     optional = {c["id"] for c in chapters if c.get("optional")}
     for n, recs in enumerate(merge_records(p, records)):
         r = recs[0]
@@ -7519,8 +7605,8 @@ def follow_by_hand(steps, chapters, old, planned, lost, info, as_planned=()):
         x = c["id"]
         ctx[x] = [b for b in ctx[x] if b not in bench | bench_was or arrives(b, x, now, pos, ctx) or
                   (b in old_ctx[x] and not arrives(b, x, planned, was_all, all_ctx))]
-    for c in chapters:
-        c["context"] = ctx[c["id"]]
+    for c in chapters:                                  # what a chapter is built instead of is never shown with it
+        c["context"] = [x for x in ctx[c["id"]] if x not in (c.get("instead of") or ())]
     return steps
 
 
@@ -8492,7 +8578,8 @@ def run(args):
                                    "approval, could not be seen and are not listed in edits_lost")
     records, chap_full = shape_records(p, p.records, p.chapters)
     chapters = [dict({"id": c["id"], "title": c["title"], "context": list(c["context"])}, **({"result": c["result"]} if c.get("result") else {}),
-                     **({"optional": c["optional"]} if c.get("optional") else {})) for c in chap_full]
+                     **({"optional": c["optional"]} if c.get("optional") else {}),
+                     **({"instead of": list(c["instead of"])} if c.get("instead of") else {})) for c in chap_full]
     steps = build_steps(p, records, chap_full)
     distinct_titles(p, steps)
     owner_texts(p, steps)
@@ -8537,6 +8624,10 @@ def run(args):
     for it in rules.of("cover"):
         cover.setdefault("links", []).extend(x for x in it.get("links") or [] if x not in cover.get("links", []))
         cover.setdefault("tips", []).extend(x.strip() for x in it["rule"].get("tips") or [])
+        if "view" in it["rule"]:                                    # the side the finished machine is seen from: of several, the last one said
+            cover["view"] = [float(v) for v in it["rule"]["view"]]
+        if "note" in it["rule"]:                                    # the notice at the top of the page: of several, the last one said
+            cover["note"] = it["rule"]["note"].strip()
         Rules.mark(it, True)
     cover = {k: v for k, v in cover.items() if v}
     for it in rules.items:

@@ -46,7 +46,7 @@
 //   chapter.pinned: true   moved by hand: the chapter stays after the chapter it follows now
 //   chapter.edited: ["title"]    renamed by hand
 //   taken_out: [{ chapter, title, step }]    steps without parts that a rule makes and the owner took out
-import { buildPlan, optionalOf } from './plan.js';
+import { buildPlan, optionalOf, insteadOf } from './plan.js';
 import { partName, kindName } from './names.js';
 import { START, OF_A_MANUAL, cleanLook, lookProblems } from './look.js';
 
@@ -901,7 +901,8 @@ function contextsFollow(d) {
       (oldCtx(c.id).includes(b) && !arrives(b, c.id, d.was.mounts, was, oldCtx)));
     ctx.set(c.id, keep);
   }
-  now.forEach((c, k) => { const list = ctx.get(c.id); if (JSON.stringify(list) !== JSON.stringify(c.context || [])) d.ownChapter(k).context = list; });
+  // what a chapter is built instead of is never shown with it
+  now.forEach((c, k) => { const list = ctx.get(c.id).filter((b) => !insteadOf(c).includes(b)); if (JSON.stringify(list) !== JSON.stringify(c.context || [])) d.ownChapter(k).context = list; });
 }
 
 // ------------------------------------------------------------------ the way in from outside

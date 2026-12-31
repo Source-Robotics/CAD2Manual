@@ -91,6 +91,7 @@ function faults(doc) {
   if (missing.length) bad.push(`${missing.length} parts are in no step, ${missing[0].id}`);
   if (S.some((s) => !s.parts.length && !s.title)) bad.push('a step without parts and without a title');
   for (const c of doc.chapters) for (const x of c.context) if (!c.optional && (doc.chapters.find((y) => y.id === x) || {}).optional) bad.push(`${c.id} shows ${x}, which is optional`);
+  for (const c of doc.chapters) for (const x of (c.optional && c['instead of']) || []) if (c.context.includes(x)) bad.push(`${c.id} shows ${x}, which it is built instead of`);
   return bad;
 }
 /** A step (index) for which test(s, i) holds, or a crash with a clear word. */
@@ -212,6 +213,18 @@ function pure() {
     const shows = r.doc.chapters.find((c) => c.id === order[its]).context;
     ok('an optional chapter that is moved to a later place shows what was built until then', shows.includes(later) && !faults(r.doc).length, shows.join(', '));
   } else note('no optional chapter that mounts something in this data');
+
+  // an optional chapter that is built instead of another one never shows it, wherever it is moved
+  const swap = BASE.chapters.find((c) => c.optional && (c['instead of'] || []).length && n(c.id));
+  if (swap) {
+    const gone = swap['instead of'], early = order[order.indexOf(gone[0]) - 1], last = order.filter((c) => c !== swap.id).at(-1);
+    const built = order.filter((c) => c !== swap.id && !BASE.chapters.find((x) => x.id === c).optional).at(-1);      // the last chapter that everybody builds
+    let back = null, said = '';
+    try { back = run({ do: 'move chapter', chapter: swap.id, after: last }, run({ do: 'move chapter', chapter: swap.id, after: early }).doc).doc; } catch (e) { said = e instanceof Refused ? e.message : 'CRASH ' + e.stack; }
+    const shows = back ? back.chapters.find((c) => c.id === swap.id).context : [];
+    ok('a chapter built instead of another: moved in front of it and back behind it, it shows what was built since, but not that one',
+      back !== null && shows.includes(built) && !shows.some((c) => gone.includes(c)) && !faults(back).length, said || shows.join(', ') + ' | ' + (back ? faults(back).join('; ') : ''));
+  } else note('no optional chapter that is built instead of another in this data');
 
   // what would break the file is refused with a sentence
   const mount = [...MOUNTS][0], built = (() => { const us = new Set(unitsOf(BASE.steps[mount])); return BASE.steps.findIndex((s) => unitsOf(s).some((x) => us.has(x))); })();

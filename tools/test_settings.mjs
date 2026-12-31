@@ -717,8 +717,8 @@ if (only.includes('manual')) groups.push(async () => {
   // the edition for readers
   const out = path.join(scratch, 'web'), made = makeWeb({ data: at(), steps: 'looks.json', out });
   const steps = JSON.parse(fs.readFileSync(path.join(out, 'data', 'steps.json'), 'utf8')), html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
-  ok('the edition for readers carries the look and both logos', JSON.stringify(steps.look) === '{"theme":"dark","buttons":"#37c6a5","speed":1.5}' && steps.logo.dark === 'pictures/logo-dark.svg' && fs.existsSync(path.join(out, 'data', 'pictures', 'logo-dark.svg')) && html.includes('<html lang="en" data-theme="dark">'), JSON.stringify(made.notes));
-  ok('made again over itself, also without the dark logo', (() => { makeWeb({ data: at(), steps: 'looks.json', out }); makeWeb({ data: at(), steps: 'named.json', out }); return !fs.existsSync(path.join(out, 'data', 'pictures', 'logo-dark.svg')) && fs.readFileSync(path.join(out, 'index.html'), 'utf8').includes('<html lang="en">'); })());
+  ok('the edition for readers carries the look and both logos', JSON.stringify(steps.look) === '{"theme":"dark","buttons":"#37c6a5","speed":1.5}' && steps.logo.dark === 'pictures/logo-dark.svg' && fs.existsSync(path.join(out, 'data', 'pictures', 'logo-dark.svg')) && html.includes('<html lang="en" data-edition="reader" data-theme="dark">'), JSON.stringify(made.notes));
+  ok('made again over itself, also without the dark logo', (() => { makeWeb({ data: at(), steps: 'looks.json', out }); makeWeb({ data: at(), steps: 'named.json', out }); return !fs.existsSync(path.join(out, 'data', 'pictures', 'logo-dark.svg')) && fs.readFileSync(path.join(out, 'index.html'), 'utf8').includes('<html lang="en" data-edition="reader">'); })());
   write('ground.json', { ...named, look: { ground: 'dark' } });
   makeWeb({ data: at(), steps: 'ground.json', out: path.join(scratch, 'web3') });
   ok('a dark 3D picture alone is known before the script comes, too', fs.readFileSync(path.join(scratch, 'web3', 'index.html'), 'utf8').includes('data-ground="dark"'));

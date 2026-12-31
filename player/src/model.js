@@ -99,30 +99,86 @@ export async function loadModel(glbUrl, partsUrl, accent, onProgress) {
 }
 
 // ------------------------------------------------------------------ cables: ways from the steps file, drawn as tubes
-export const ROUND = 10;                  // corners of a tube's cross-section
+const ROUND = 10;                  // corners of a tube's cross-section
 const RINGS_PER_D = 0.9;           // a ring of corners this many diameters apart: bends stay round
+const RINGS_PER_TURN = 14;         // and at least this many in one turn of a pair that is twisted
+const PLUG = '#ece8dc';            // a plug's housing, where the cable names no colour for it
 
-/** A tube along a smooth line through the points, closed at both ends. Its triangles run from the start to the end of the way. */
-function tube(points, d, turns = 0) {
-  const curve = new THREE.CatmullRomCurve3(points.map((q) => new THREE.Vector3(...q)), false, 'centripetal');
-  curve.arcLengthDivisions = Math.max(200, points.length * 20);
-  const rings = turns || Math.min(1500, Math.max(8, Math.round(curve.getLength() / (d * RINGS_PER_D))));
-  const g = new THREE.TubeGeometry(curve, rings, d / 2, ROUND, false);
-  const pos = Array.from(g.attributes.position.array), nor = Array.from(g.attributes.normal.array), body = Array.from(g.index.array);
-  const cap = (ring, at, out) => {                    // a flat lid: its corners again, with a normal of their own
-    const c = curve.getPointAt(at), first = pos.length / 3, tri = [];
+const geoOf = (pos, nor, tri) => {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setIndex(tri);
+  return geo;
+};
+
+/** A tube of radius r around the points `at`, its rings in the frames (N, B) there, closed at both ends. Its triangles run from the start to the end. */
+function wire(at, N, B, back, on, r) {
+  const rings = at.length - 1, pos = [], nor = [], body = [];
+  for (let i = 0; i <= rings; i++) for (let k = 0; k <= ROUND; k++) {
+    const v = k / ROUND * 2 * Math.PI, c = -Math.cos(v), s = Math.sin(v);
+    const n = [c * N[i].x + s * B[i].x, c * N[i].y + s * B[i].y, c * N[i].z + s * B[i].z];
+    nor.push(...n);
+    pos.push(at[i].x + r * n[0], at[i].y + r * n[1], at[i].z + r * n[2]);
+  }
+  for (let j = 1; j <= rings; j++) for (let k = 1; k <= ROUND; k++) {
+    const a = (ROUND + 1) * (j - 1) + k - 1, b = (ROUND + 1) * j + k - 1;
+    body.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const cap = (ring, out) => {                        // a flat lid: its corners again, with a normal of their own
+    const c = at[ring], first = pos.length / 3, tri = [];
     pos.push(c.x, c.y, c.z); nor.push(...out);
     for (let k = 0; k <= ROUND; k++) { const o = (ring * (ROUND + 1) + k) * 3; pos.push(pos[o], pos[o + 1], pos[o + 2]); nor.push(...out); }
     for (let k = 1; k <= ROUND; k++) tri.push(first, first + k, first + k + 1);
     return tri;
   };
-  const start = cap(0, 0, curve.getTangentAt(0).negate().toArray()), end = cap(rings, 1, curve.getTangentAt(1).toArray());
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setIndex([...start, ...body, ...end]);
+  const start = cap(0, back.toArray()), end = cap(rings, on.toArray());
+  return { geo: geoOf(pos, nor, [...start, ...body, ...end]), start: start.length, body: body.length, end: end.length };
+}
+
+/** A plug: a box [width, thickness, length] whose face is at p, a little past the ends of the wires; its length runs back along the cable (against `out`), its width along `side`. */
+function plugBox(p, out, side, [w, h, l]) {
+  const g = new THREE.BoxGeometry(w, h, l);
+  const up = new THREE.Vector3().crossVectors(out, side).normalize(), across = new THREE.Vector3().crossVectors(up, out).normalize();
+  g.applyMatrix4(new THREE.Matrix4().makeBasis(across, up, out).setPosition(p.clone().addScaledVector(out, Math.min(0.3, l / 10) - l / 2)));
+  const geo = geoOf(Array.from(g.attributes.position.array), Array.from(g.attributes.normal.array), Array.from(g.index.array));
   g.dispose();
-  return { geo, start: start.length, body: body.length, end: end.length, rings };
+  return geo;
+}
+
+/**
+ * What a cable is drawn of, along a smooth line through the points: one tube, or two side by side for a pair (wound around
+ * each other where it has a twist, turned to the sides it names for its ends), and a box at each end that has a plug. { rings, ends (of the line), parts: [{ geo, start,
+ * body, end, colour, plug }] }: start, body and end count the corners that are drawn first, along the way, and when it is whole.
+ */
+function shapes(points, cable, turns = 0) {
+  const curve = new THREE.CatmullRomCurve3(points.map((q) => new THREE.Vector3(...q)), false, 'centripetal');
+  curve.arcLengthDivisions = Math.max(200, points.length * 20);
+  const { d, pair, twist, plugs, sides = [null, null] } = cable, length = curve.getLength();
+  const rings = turns || Math.min(1500, Math.max(8, Math.round(length / Math.min(d * RINGS_PER_D, pair && twist ? twist / RINGS_PER_TURN : Infinity))));
+  const f = curve.computeFrenetFrames(rings, false), mid = [], side = [];
+  const turned = (i, to) => {                         // where a direction that is asked for lies in the frame of a ring; null: none, or it runs along the cable there
+    if (!to) return null;
+    const v = new THREE.Vector3(...to).normalize(), x = v.dot(f.normals[i]), y = v.dot(f.binormals[i]);
+    return Math.hypot(x, y) > 0.17 ? Math.atan2(y, x) : null;
+  };
+  const whole = pair && twist ? 2 * Math.PI * length / twist : 0;                     // how far a pair turns on its way
+  let a0 = turned(0, sides[0]), a1 = turned(rings, sides[1]);
+  if (a0 === null) a0 = a1 === null ? 0 : a1 - whole;
+  a1 = a1 === null ? a0 + whole : a1 + 2 * Math.PI * Math.round((a0 + whole - a1) / (2 * Math.PI));      // both ends asked for: the nearest number of turns
+  for (let i = 0; i <= rings; i++) {
+    mid.push(curve.getPointAt(i / rings));
+    const a = a0 + (a1 - a0) * i / rings;             // the first wire of a pair lies on this side of the line
+    side.push(f.normals[i].clone().multiplyScalar(Math.cos(a)).addScaledVector(f.binormals[i], Math.sin(a)));
+  }
+  const back = f.tangents[0].clone().negate(), on = f.tangents[rings];
+  const parts = (pair ? [[cable.colour, 1], [pair, -1]] : [[cable.colour, 0]]).map(([colour, to]) => ({ ...wire(to ? mid.map((q, i) => q.clone().addScaledVector(side[i], to * d / 2)) : mid, f.normals, f.binormals, back, on, d / 2), colour }));
+  [[0, back], [rings, on]].forEach(([i, out], k) => {
+    if (!plugs[k]) return;
+    const geo = plugBox(mid[i], out, side[i], plugs[k]), n = geo.index.count;
+    parts.push({ geo, start: k ? 0 : n, body: 0, end: k ? n : 0, colour: cable.plugColour || PLUG, plug: true });
+  });
+  return { rings, ends: [mid[0].toArray(), mid[rings].toArray()], parts };
 }
 
 /** The cables of the steps file as units of the loaded model, after its own ones (see cableUnits in plan.js). */
@@ -130,13 +186,14 @@ export function addCables(model, doc, accent) {
   for (const u of cableUnits(doc, model.units.length)) {
     if (!model.byId.has(u.cable.on)) continue;
     u.index = model.units.length;
-    const t = tube(u.cable.points, u.cable.d);
-    const mesh = new THREE.Mesh(t.geo, unitMaterial(new THREE.Color(u.cable.colour), u.index, 0.15, accent));
-    mesh.name = u.id;
-    mesh.matrixAutoUpdate = false;
-    model.cadRoot.add(mesh);
-    mesh.updateMatrixWorld(true);
-    model.units.push({ ...u, node: mesh, meshes: [mesh], home: mesh.matrix.clone(), tube: t, grown: 1 });
+    const t = shapes(u.cable.points, u.cable);
+    const meshes = t.parts.map((x) => new THREE.Mesh(x.geo, unitMaterial(new THREE.Color(x.colour), u.index, x.plug ? 0.6 : 0.15, accent)));
+    const node = meshes.length === 1 ? meshes[0] : new THREE.Group().add(...meshes);      // a unit of several colours is a group, like those of the model
+    node.name = u.id;
+    for (const o of [node, ...meshes]) o.matrixAutoUpdate = false;
+    model.cadRoot.add(node);
+    node.updateMatrixWorld(true);
+    model.units.push({ ...u, node, meshes, home: node.matrix.clone(), tube: t, grown: 1 });
     model.byId.set(u.id, model.units[u.index]);
   }
   if (model.units.length > 65534) throw new Error('more units than the id buffer can hold');
@@ -147,24 +204,30 @@ export function drawCable(u, drawn) {
   const sig = drawn ? drawn.by.join() + drawn.heldAtStart : '';
   if ((u.drawnAs || '') === sig) return;
   u.drawnAs = sig;
-  if (!u.tube.home) u.tube.home = ['position', 'normal'].map((k) => u.tube.geo.attributes[k].array.slice());
-  const g = u.tube.geo, set = (pos, nor) => { g.attributes.position.array.set(pos); g.attributes.normal.array.set(nor); };
+  const lines = (t) => ({ ends: t.ends, of: t.parts.map((x) => ['position', 'normal'].map((k) => x.geo.attributes[k].array.slice())) });
+  if (!u.tube.home) u.tube.home = lines(u.tube);
+  let now = u.tube.home;
   if (drawn) {
     const pts = u.cable.points, at = [0];
     for (let k = 1; k < pts.length; k++) at.push(at[k - 1] + Math.hypot(...pts[k].map((x, c) => x - pts[k - 1][c])));
-    const t = tube(pts.map((q, k) => { const w = drawnAlong(at[k] / (at[pts.length - 1] || 1), drawn.heldAtStart); return q.map((x, c) => x + drawn.by[c] * w); }), u.cable.d, u.tube.rings);
-    set(t.geo.attributes.position.array, t.geo.attributes.normal.array);
-    t.geo.dispose();
-  } else set(...u.tube.home);
-  g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true;
-  g.boundingBox = null;
-  g.computeBoundingSphere();
+    const t = shapes(pts.map((q, k) => { const w = drawnAlong(at[k] / (at[pts.length - 1] || 1), drawn.heldAtStart); return q.map((x, c) => x + drawn.by[c] * w); }), u.cable, u.tube.rings);
+    now = lines(t);
+    for (const x of t.parts) x.geo.dispose();
+  }
+  u.tube.ends = now.ends;
+  u.tube.parts.forEach(({ geo }, k) => {
+    geo.attributes.position.array.set(now.of[k][0]);
+    geo.attributes.normal.array.set(now.of[k][1]);
+    geo.attributes.position.needsUpdate = geo.attributes.normal.needsUpdate = true;
+    geo.boundingBox = null;
+    geo.computeBoundingSphere();
+  });
 }
 
-/** Show the first share p (0..1) of a cable. */
+/** Show the first share p (0..1) of a cable. A plug at its start is there from the first moment, one at its end when the cable is whole. */
 export function growCable(u, p) {
   if (u.grown === p) return;
   u.grown = p;
-  const { geo, start, body, end } = u.tube, step = ROUND * 6;
-  geo.setDrawRange(0, p >= 1 ? start + body + end : start + Math.round(p * body / step) * step);
+  const step = ROUND * 6;
+  for (const { geo, start, body, end } of u.tube.parts) geo.setDrawRange(0, p >= 1 ? start + body + end : start + Math.round(p * body / step) * step);
 }

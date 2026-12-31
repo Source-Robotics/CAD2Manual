@@ -797,6 +797,46 @@ def sub_assembly_with_only_optional_parts_left():
 
 
 @case
+def chapter_of_its_own_and_what_is_built_instead_of_it():
+    """A "chapter" rule gives parts a chapter of their own after the chapter named, as an optional chapter has, but everybody builds
+    it: it is not optional and the chapters after it show it. An optional chapter that is built "instead of" it is planned without
+    its parts: they are not in the way, the context leaves their chapter out, and the chapter says which chapters it replaces."""
+    rest = {"chapter": "Top"}
+    items = [("base-1", "base", "part", box(120, 40, 30) - box(20, 20, 12, (50, 10, 18)), (0, 0, 0), {"chapter": "Frame"}),      # with a pocket, open at the top
+             ("plate-1", "plate", "part", box(30, 30, 4), (45, 5, 30), {"chapter": "Frame"}),              # the plate closes the pocket
+             ("post-1", "post", "part", box(14, 14, 30), (3, 3, 30), rest),
+             ("tool-1", "tool", "part", box(19, 19, 11), (50.5, 10.5, 18), rest)]         # the tool lies in the pocket: its only way in is where the plate is
+    model = model_of(items, "machine", chapters=["Frame", "Top"])
+    plate = {"rule": "chapter", "units": ["plate-1"], "after": "Frame", "title": "Cover plate"}
+    tool = {"rule": "optional", "units": ["tool-1"], "after": "Top", "title": "Tool", "condition": "Only for a machine with the tool."}
+    state = lambda p, kind: next((r["state"], r.get("note") or "") for r in p.report["rules"] if r["rule"]["rule"] == kind)
+    p = planned("own-chapter", *model, rules=[plate, dict(tool, **{"instead of": "Cover plate"})])
+    ch = {c["id"]: c for c in p.doc["chapters"]}
+    ids = list(ch)
+    need(state(p, "chapter")[0] == state(p, "optional")[0] == "applied", p.report["rules"])
+    need("chapter-cover-plate" in ch and "optional" not in ch["chapter-cover-plate"] and ch["chapter-cover-plate"]["title"] == "Cover plate", p.doc["chapters"])
+    top = p.steps[p.at("post-1")]["chapter"]
+    need(ids.index(p.steps[p.at("base-1")]["chapter"]) < ids.index("chapter-cover-plate") < ids.index(top) < ids.index("optional-tool"), ids)
+    need("chapter-cover-plate" in ch[top]["context"], "everybody builds it, so the chapter after it shows it: %s" % ch[top])
+    opt = ch["optional-tool"]
+    need(opt.get("optional") == tool["condition"] and opt.get("instead of") == ["chapter-cover-plate"], opt)
+    need("chapter-cover-plate" not in opt["context"] and top in opt["context"] and p.steps[p.at("base-1")]["chapter"] in opt["context"], opt)
+    need(not p.steps[p.at("tool-1")]["flags"], "the plate is not there while the tool is fitted: %s" % p.steps[p.at("tool-1")]["flags"])
+    # without "instead of" the plate is there, in the picture and in the way
+    q = planned("own-chapter", rules=[plate, tool])
+    opt = next(c for c in q.doc["chapters"] if c["id"] == "optional-tool")
+    need("chapter-cover-plate" in opt["context"] and "instead of" not in opt, opt)
+    need(any(f.startswith("BLOCKED") for f in q.steps[q.at("tool-1")]["flags"]), q.steps[q.at("tool-1")]["flags"])
+    # what cannot be followed is said, and nothing is built instead of anything
+    q = planned("own-chapter", rules=[plate, dict(tool, **{"instead of": "Lid"})])
+    need(state(q, "optional")[0] == "not applied" and "'Cover plate'" in state(q, "optional")[1], state(q, "optional"))
+    q = planned("own-chapter", rules=[dict(plate, condition="Only on Sundays."), tool])
+    need(state(q, "chapter")[0] == "not applied" and "everybody builds" in state(q, "chapter")[1], state(q, "chapter"))
+    q = planned("own-chapter", rules=[dict(plate, after="Top"), dict(tool, after="Frame", **{"instead of": "Cover plate"})])
+    need(state(q, "chapter")[0] == "applied" and state(q, "optional")[0] == "not applied" and "comes later" in state(q, "optional")[1], q.report["rules"])
+
+
+@case
 def bearing_says_which_side_goes_in():
     """A tapered roller bearing in a blind seat: the note tells the side by the inner ring that stands out, for a bearing either way round."""
     seat = box(60, 60, 30) - m3.Manifold.cylinder(12, 20, 20, 96).translate((30, 30, 18))

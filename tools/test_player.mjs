@@ -9,7 +9,7 @@
 // read. The manual the test plays is a small one of its own, 14 steps cut out of that model (tests/example.mjs:
 // sampleManual), so that every check knows what must be on the screen, whatever the model is.
 // Exit code 1 if a check fails. --shots keeps screenshots of the states it visits.
-import { wayLeft, buildPlan, makeState, evaluate, partsList } from '../player/src/plan.js';
+import { wayLeft, buildPlan, makeState, evaluate, partsList, insteadOf, coverView, coverNote } from '../player/src/plan.js';
 import { modelOf } from '../player/src/edit.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1043,6 +1043,77 @@ try {
     optData.step.optional === true && optData.step.condition === COND && optData.step.number === 4 && optData.step.total === 14 && optData.other.optional === false && optData.other.condition === '' &&
     optData.chapter.optional === true && optData.chapter.condition === COND && optData.chapter.steps === 1 && optData.chapter.of === 4 && optData.base.optional === false && optData.steps.join() === 'base-040' && optData.manual.total === 14, JSON.stringify({ ...optData, step: { ...optData.step, parts: undefined }, chapter: { ...optData.chapter, parts: undefined }, other: undefined, base: undefined }));
   ok('optional: its parts are there while it is built and gone in the chapters after it', optData.vis.join() === '3,4,1,4' && plainVis.join() === '3,4,1,5', 'with the optional chapter ' + optData.vis.join() + ', the same steps in one chapter ' + plainVis.join());
+  // an optional chapter that is built instead of another: the cover plate (base-040) in a chapter of its own that everybody
+  // builds and the top shows; the last step of the top in an optional chapter at the end that takes the plate's place
+  {
+    const M = modelOf(PARTS), planOf = (doc) => buildPlan(doc, M.units, M.mates);
+    const n8 = structuredClone(sample), lastTop = n8.steps.filter((s) => s.chapter === 'top').at(-1), before = n8.steps[n8.steps.indexOf(lastTop) - 1];
+    n8.chapters.splice(1, 0, { id: 'plate', title: 'Cover plate', context: ['base'] });
+    stepOf(n8, 'base-040').chapter = 'plate';
+    n8.chapters.find((c) => c.id === 'top').context = ['base', 'plate'];
+    n8.chapters.push({ id: 'tool', title: 'Tool', context: ['base', 'top'], optional: 'Only with the tool.', 'instead of': ['plate'] });
+    lastTop.chapter = 'tool';
+    const plan = planOf(n8), told = (pl) => pl.problems.filter((x) => /instead of/.test(x.text)).map((x) => x.level + ':' + x.text);
+    const plate = stepOf(n8, 'base-040').parts.flatMap((x) => x.units).map((u) => plan.byId.get(u).index), tool = lastTop.parts.flatMap((x) => x.units).filter((u) => plan.firstStep[plan.byId.get(u).index] === n8.steps.indexOf(lastTop)).map((u) => plan.byId.get(u).index);
+    const homeAt = (s) => new Set(plan.steps[n8.steps.indexOf(s)].home);
+    ok('instead of: a chapter that is built instead of another has no problem of its own', told(plan).length === 0 && insteadOf(n8.chapters.at(-1)).join() === 'plate' && insteadOf(n8.chapters[1]).length === 0, told(plan).join('|'));
+    ok('instead of: what it takes the place of is there in the chapter before and gone while it is built', plate.length > 0 && plate.every((ui) => homeAt(before).has(ui)) && !plate.some((ui) => homeAt(lastTop).has(ui)), JSON.stringify({ plate, before: [...homeAt(before)].length, now: [...homeAt(lastTop)].length }));
+    ok('instead of: the finished machine shows what everybody builds, without its parts', tool.length > 0 && tool.every((ui) => plan.replaced.has(ui)) && !plate.some((ui) => plan.replaced.has(ui)) && plan.replaced.size === tool.length, JSON.stringify({ tool, replaced: [...plan.replaced] }));
+    const shows = structuredClone(n8), plain = structuredClone(n8), lost = structuredClone(n8), text = structuredClone(n8);
+    shows.chapters.at(-1).context.push('plate');
+    delete plain.chapters.at(-1).optional;
+    lost.chapters.at(-1)['instead of'] = ['plate', 'nowhere'];
+    text.chapters.at(-1)['instead of'] = 'plate';
+    ok('instead of: a chapter that shows what it is built instead of, one that is not optional, an unknown chapter and a text are each said',
+      /^warning:.*is built instead of the chapter "plate" but shows it/.test(told(planOf(shows)).join()) && /^warning:.*has an "instead of" but is not optional/.test(told(planOf(plain)).join()) && planOf(plain).replaced.size === 0 &&
+      /^error:.*unknown chapter "nowhere" in "instead of"/.test(told(planOf(lost)).join()) && /^warning:.*"instead of" that is not a list of chapter ids/.test(told(planOf(text)).join()) && planOf(text).replaced.size === 0,
+      [shows, plain, lost, text].map((d) => told(planOf(d)).join()).join(' | '));
+  }
+  // The finished machine from the side the manual says: cover.view, a direction in CAD axes as camera.dir of a step. Without
+  // one the usual side; one that is no direction is said and not used. The pictures of chapters stay as they were.
+  {
+    const M = modelOf(PARTS), said = (doc) => buildPlan(doc, M.units, M.mates).problems.filter((x) => /"view" of the cover/.test(x.text)).map((x) => x.level).join();
+    const turned = structuredClone(sample), odd = structuredClone(sample);
+    turned.cover = { ...(turned.cover || {}), view: [-1, 0.4, 0.3] };
+    odd.cover = { ...(odd.cover || {}), view: 'front' };
+    writeJson('steps.view.json', turned);
+    writeJson('steps.viewbad.json', odd);
+    ok('cover view: a direction is taken as it is said; anything else is said and not used',
+      coverView(turned).join() === '-1,0.4,0.3' && coverView(odd) === null && coverView(sample) === null && coverView({ cover: { view: [0, 0, 0] } }) === null && coverView({ cover: { view: [1, 0] } }) === null
+      && said(turned) === '' && said(sample) === '' && said(odd) === 'warning', JSON.stringify([coverView(turned), coverView(odd), said(turned), said(sample), said(odd)]));
+    const drawn = async (name) => {
+      const p = await open('&capture=1#step=base-010', { width: 640, height: 420 }, undefined, name);
+      const r = await p.evaluate((one) => ({ all: window.__player.picture(null, 200), chapter: window.__player.picture('base', 200), units: window.__player.picture(one, 200) }), sample.steps[0].parts[0].units.slice(0, 1));
+      await p.close();
+      return r;
+    };
+    const usual = await drawn(NAME), other = await drawn('steps.view.json'), bad = await drawn('steps.viewbad.json');
+    ok('cover view: the finished machine is drawn from that side; a chapter and a list of parts as before; no direction, the usual side',
+      other.all.length > 2000 && other.all !== usual.all && other.chapter === usual.chapter && other.units === usual.units && bad.all === usual.all,
+      JSON.stringify({ turned: other.all !== usual.all, chapter: other.chapter === usual.chapter, units: other.units === usual.units, bad: bad.all === usual.all, size: other.all.length }));
+  }
+  // The notice of the manual: cover.note, a sentence or two. It stands above the lists of the first page and of the card behind "?",
+  // never on the card of a chapter. Anything that is no text is said and not shown.
+  {
+    const M = modelOf(PARTS), said = (doc) => buildPlan(doc, M.units, M.mates).problems.filter((x) => /"note" of the cover/.test(x.text)).map((x) => x.level).join();
+    const noted = structuredClone(sample), odd = structuredClone(sample);
+    noted.cover = { ...(noted.cover || {}), note: '  A first version: not built yet.  ' };
+    odd.cover = { ...(odd.cover || {}), note: ['a list'] };
+    writeJson('steps.note.json', noted);
+    ok('cover note: a text is taken without its edges; anything else is said and not shown',
+      coverNote(noted) === 'A first version: not built yet.' && coverNote(odd) === '' && coverNote(sample) === '' && coverNote({ cover: { note: '   ' } }) === '' && coverNote({}) === ''
+      && said(noted) === '' && said(sample) === '' && said(odd) === 'warning', JSON.stringify([coverNote(noted), coverNote(odd), said(noted), said(sample), said(odd)]));
+    const p = await open('', { width: 1000, height: 700 }, undefined, 'steps.note.json');
+    const shown = () => p.evaluate(() => { const n = document.querySelector('#ccNote'); return { card: !document.querySelector('#chapterCard').hidden, help: document.querySelector('#ccBox').classList.contains('help'), note: n.offsetParent !== null ? n.textContent : null }; });
+    const onChapter = await shown();
+    await p.click('#ccGo');
+    await settled(p);
+    await p.click('#helpBtn');
+    const onHelp = await shown();
+    await p.close();
+    ok('cover note: the card behind "?" shows it, the card of a chapter does not',
+      onChapter.card && onChapter.note === null && onHelp.card && onHelp.help && onHelp.note === 'A first version: not built yet.', JSON.stringify([onChapter, onHelp]));
+  }
   page = await open('&review=1#step=base-040', undefined, undefined, 'steps.n7.json');
   await settled(page);
   const optRv = await page.evaluate(() => ({ opt: document.querySelector('#stepOpt').offsetParent !== null ? document.querySelector('#stepOpt').textContent : null, status: document.querySelector('#rvStatus').textContent, heads: [...document.querySelectorAll('#toc h3[data-optional]')].map((h) => h.textContent) }));

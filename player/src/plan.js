@@ -41,7 +41,11 @@
 // fades in. From then on a cable is in the picture wherever its part is, and
 // moves with it. "continues": <id> marks a piece that leads another on (no new part, unless "new part": true), "instead of":
 // <id> takes that one away (the loose end that now lies in its channel). "label" is written beside it in its step, at
-// "label at" of its way (0..1).
+// "label at" of its way (0..1). "pair": <colour> makes it two wires side by side, each "d" thick, the first in "colour" and the
+// second in this one; "twist": <mm> winds them around each other once in that length. "plug at start" and "plug at end":
+// [width, thickness, length] draw a housing at that end of the way, its length back along the cable, in "plug colour".
+// "side at start" and "side at end": [x, y, z], the direction in which the first wire of a pair lies at that end, seen from
+// the line, and along which the width of a plug runs there; a twist is rounded to the nearest turn that fits both.
 // A cable laid in an optional chapter is there only where that chapter is: afterwards it is gone like the chapter's parts, and
 // the loose end it took away is back.
 //
@@ -52,6 +56,10 @@
 // motor."). It plays at its place like any chapter; readers mark it and its steps as optional and show the condition
 // (optionalOf). Its parts are not shown afterwards because no later chapter has it in its context: that is the writer's
 // part of it, and a chapter that is not optional itself but shows an optional one is reported as a problem.
+// An optional chapter may carry "instead of": [chapter ids] (insteadOf): its parts take the place of what those chapters
+// built (a tool where the cover plate sits). The writer leaves those chapters out of its context, so their parts are
+// not shown while it is built; readers leave ITS parts out of the picture of the finished machine, which shows what
+// everybody builds (plan.replaced).
 import { lookProblems } from './look.js';
 
 export const CAM_S = 0.8;        // seconds: camera travels to the step's view, the step's parts wait at their start
@@ -86,6 +94,12 @@ export function optionalOf(chapter) {
   return o === true ? '' : null;
 }
 
+/** The chapters an optional chapter is built instead of: their ids, [] for every other chapter. */
+export function insteadOf(chapter) {
+  const x = chapter ? chapter['instead of'] : undefined;
+  return optionalOf(chapter) !== null && Array.isArray(x) ? x.filter((c) => typeof c === 'string') : [];
+}
+
 /** Counts for the whole manual: steps, approved, proposed (not approved), and proposed steps with a serious doubt. */
 export function manualState(doc) {
   const st = { total: 0, approved: 0, proposed: 0, doubts: 0 };
@@ -106,10 +120,12 @@ export function linksOf(src) {
 }
 
 const isPoint = (q) => Array.isArray(q) && q.length === 3 && q.every(Number.isFinite);
+const isColour = (x) => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
 
 /**
  * The cables of a steps file as units, for the end of the model's own list: { index, id, file (its name), kind: "cable", box,
- * centre, cable: { d, colour, points, label, labelAt, on, more, continues, insteadOf, held } }. One that cannot be drawn is left out.
+ * centre, cable: { d, colour, pair, twist, plugs, sides, plugColour, points, label, labelAt, on, more, continues, insteadOf, held } }.
+ * One that cannot be drawn is left out.
  */
 export function cableUnits(doc, from = 0) {
   const out = [], ids = new Set();
@@ -117,11 +133,15 @@ export function cableUnits(doc, from = 0) {
     if (!c || typeof c.id !== 'string' || !c.id || ids.has(c.id) || !Array.isArray(c.points) || c.points.length < 2 || !c.points.every(isPoint)) continue;
     ids.add(c.id);
     const d = Number.isFinite(c.d) && c.d > 0 ? c.d : 3;
-    const box = [0, 1].map((hi) => [0, 1, 2].map((k) => (hi ? Math.max : Math.min)(...c.points.map((q) => q[k])) + (hi ? d : -d) / 2));
+    const pair = isColour(c.pair) ? c.pair : null, twist = pair && Number.isFinite(c.twist) && c.twist > 0 ? c.twist : 0;
+    const plugs = ['plug at start', 'plug at end'].map((f) => (Array.isArray(c[f]) && c[f].length === 3 && c[f].every((x) => Number.isFinite(x) && x > 0) ? c[f] : null));
+    const sides = ['side at start', 'side at end'].map((f) => (isPoint(c[f]) && Math.hypot(...c[f]) > 1e-6 ? c[f] : null));
+    const reach = Math.max(pair ? d : d / 2, ...plugs.map((p) => (p ? Math.hypot(p[0], p[1]) / 2 : 0)));      // how far from its line it is drawn
+    const box = [0, 1].map((hi) => [0, 1, 2].map((k) => (hi ? Math.max : Math.min)(...c.points.map((q) => q[k])) + (hi ? reach : -reach)));
     const at = Number.isFinite(c['label at']) ? clamp01(c['label at']) : 1;
     out.push({
       index: from + out.length, id: CABLE + c.id, file: String(c.name || c.id), kind: 'cable', info: null, box, centre: box[0].map((x, k) => (x + box[1][k]) / 2),
-      cable: { d, colour: /^#[0-9a-f]{6}$/i.test(c.colour) ? c.colour : '#3b4048', points: c.points, label: String(c.label || '').trim(), labelAt: at, on: c.on, more: !!(c.continues || c['instead of']) && c['new part'] !== true, continues: c.continues || null, insteadOf: c['instead of'] || null, held: c.held === true },
+      cable: { d, colour: isColour(c.colour) ? c.colour : '#3b4048', pair, twist, plugs, sides, plugColour: isColour(c['plug colour']) ? c['plug colour'] : null, points: c.points, label: String(c.label || '').trim(), labelAt: at, on: c.on, more: !!(c.continues || c['instead of']) && c['new part'] !== true, continues: c.continues || null, insteadOf: c['instead of'] || null, held: c.held === true },
     });
   }
   return out;
@@ -163,10 +183,27 @@ export const ease = (x) => { x = clamp01(x); return x * x * x * (x * (x * 6 - 15
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
+/**
+ * The side the picture of the finished machine is seen from, when the manual says one: cover.view, [x, y, z] in CAD axes,
+ * as camera.dir of a step. Else null: the usual view of a group of parts.
+ */
+export function coverView(doc) {
+  const v = doc && doc.cover && typeof doc.cover === 'object' ? doc.cover.view : undefined;
+  return Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) && len(v) > 1e-6 ? v : null;
+}
+
+/** The notice at the top of the first page, when the manual has one: cover.note, a sentence or two. Else ''. */
+export function coverNote(doc) {
+  const n = doc && doc.cover && typeof doc.cover === 'object' ? doc.cover.note : undefined;
+  return typeof n === 'string' ? n.trim() : '';
+}
+
 export function buildPlan(doc, units, mates = []) {
   const problems = [];
   const say = (level, step, text) => problems.push({ level, step, text });
   for (const text of lookProblems(doc.look)) say('warning', null, `${text}: it is not used`);
+  if (doc.cover && typeof doc.cover === 'object' && doc.cover.view !== undefined && !coverView(doc)) say('warning', null, 'the "view" of the cover is not a direction [x, y, z]: the finished machine is shown from the usual side');
+  if (doc.cover && typeof doc.cover === 'object' && doc.cover.note !== undefined && !coverNote(doc)) say('warning', null, 'the "note" of the cover is not a text: the first page shows no notice');
   const byId = new Map(units.map((u) => [u.id, u]));
   const n = units.length;
   const cables = units.filter((u) => u.cable);                // drawn by the readers that can; the others know nothing of them
@@ -182,6 +219,13 @@ export function buildPlan(doc, units, mates = []) {
   for (const c of chapters.values()) if (c.result !== undefined && !(typeof c.result === 'string' && c.result.trim())) say('warning', null, `chapter "${c.id}" has a "result" that is not a text: it is not used`);
   for (const c of chapters.values()) {
     if (c.optional !== undefined && c.optional !== false && optionalOf(c) === null) say('warning', null, `chapter "${c.id}" has an "optional" that is not a text: the chapter is not shown as optional`);
+    const io = c['instead of'];
+    if (io !== undefined && !(Array.isArray(io) && io.every((x) => typeof x === 'string'))) say('warning', null, `chapter "${c.id}" has an "instead of" that is not a list of chapter ids: it is not used`);
+    else if (io !== undefined && optionalOf(c) === null) say('warning', null, `chapter "${c.id}" has an "instead of" but is not optional: it is not used`);
+    for (const x of insteadOf(c)) {
+      if (!chapters.has(x)) say('error', null, `chapter "${c.id}" has unknown chapter "${x}" in "instead of"`);
+      else if ((c.context || []).includes(x)) say('warning', null, `chapter "${c.id}" is built instead of the chapter "${x}" but shows it (it is in its context): both are drawn in the same place`);
+    }
     if (optionalOf(c) !== null) continue;
     for (const x of c.context || []) if (chapters.has(x) && optionalOf(chapters.get(x)) !== null) say('warning', null, `chapter "${c.id}" shows the optional chapter "${x}" (it is in its context): the parts of an optional chapter must not stay in the chapters after it`);
   }
@@ -433,6 +477,8 @@ export function buildPlan(doc, units, mates = []) {
   if (missing.length) say('warning', null, `${missing.length} of ${n - cables.length} units are never placed: ${missing.slice(0, 6).join(', ')}${missing.length > 6 ? ', ...' : ''}`);
 
   const replaced = new Set(cables.filter((u) => onlyIn[u.index] || (goneBy.get(u.index) || []).some((g) => !g.only)).map((u) => u.index));      // not there at the end: loose ends that lie elsewhere now, and the cables of optional chapters
+  // ... and the parts of an optional chapter that is built instead of others: the finished machine shows what everybody builds
+  for (let ui = 0; ui < n; ui++) if (firstStep[ui] >= 0 && insteadOf(chapters.get(steps[firstStep[ui]].src.chapter)).length) replaced.add(ui);
   return { doc, units, byId, steps, chapters, replaced, chapterOrder: [...firstIn.keys()], problems, hints, firstStep, mateOf, diag, missing };
 }
 

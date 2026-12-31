@@ -100,6 +100,8 @@ web\
     pictures\                           your own photos and the logo
 ```
 
+The folder shows this one manual. `&review=1` and `?steps=` in its address do nothing there, so no link can open the review or put other steps on your site.
+
 With `--title` the manual opens with a cover: the finished product, all parts and tools, and your logo if you give one
 (`--logo-dark`: the same logo in a light colour with a transparent background, for the dark page). Both can also
 stand in [`steps.json`](file-formats.md#stepsjson), as `title` and `logo`. The parts come from the CAD, so what is not drawn there (wires,

@@ -264,6 +264,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 /* an optional chapter and its steps: the mark and the condition, in a calm colour of their own (orange means doubt) */
 .optional { margin: 0; padding: 5px 10px 6px; border-radius: 8px; background: var(--info-bg); border: 1px solid var(--info-rule); color: var(--info-ink); font-size: calc(13px * var(--text-size)); line-height: 1.35; overflow-wrap: anywhere; }
 .optional[hidden] { display: none; }
+#ccNote { grid-column: 1 / -1; font-size: calc(14px * var(--text-size)); }      /* the manual's notice on its first page: across the card, above the lists */
 #stepOpt { margin: 6px 0 8px; }
 .optional b { margin-right: .6em; font-size: calc(11px * var(--text-size)); letter-spacing: .06em; text-transform: uppercase; }
 #stepMark { padding: 1px 8px; border-radius: 10px; border: 1px solid var(--warn-edge); background: var(--warn-bg); color: var(--warn-ink); font-size: calc(11px * var(--text-size)); font-weight: 600; letter-spacing: 0; text-transform: none; white-space: nowrap; }

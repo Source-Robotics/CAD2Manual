@@ -104,7 +104,7 @@ const cacheDir = path.join(outDir, 'cache');
 const FINAL = !!o.final, COMPACT = !!o.compact;
 
 // ------------------------------------------------------------------ the steps file, the model, the plan
-const { buildPlan, evaluate, makeState, partsList, chapterNeeds, seriousFlags, optionalOf, linksOf, cableUnits } = await import(pathToFileURL(path.join(project, 'player', 'src', 'plan.js')).href);
+const { buildPlan, evaluate, makeState, partsList, chapterNeeds, seriousFlags, optionalOf, linksOf, cableUnits, coverView } = await import(pathToFileURL(path.join(project, 'player', 'src', 'plan.js')).href);
 const { partName, kindName, toolName, subAssembly } = await import(pathToFileURL(path.join(project, 'player', 'src', 'names.js')).href);
 
 function readJson(file, what) {
@@ -246,10 +246,11 @@ function stepPicture(i, t, half) {
     s.entries.map((e) => [idsOf(e.units), e.from, e.motion, e.spin, e.relisted, !!e.fromStart, ...(e.via.length ? [e.via] : []), ...(e.beats ? [e.beats] : [])]), s.labels.map((l) => [idsOf(l.units), l.text]), s.names.map((g) => [g.chapter, g.text])]).slice(0, 20);
   return want({ kind: 'step', file: `${half ? 'result' : 'step'}_${key}.png`, i, t, half });
 }
-function setPicture(unitIdx, view, what) {
+/** dir: the side it is seen from, in CAD axes, when not the player's usual one (the finished machine, when the manual says its side: cover.view). */
+function setPicture(unitIdx, view, what, dir = null) {
   const ids = idsOf(unitIdx).sort();
-  const key = sha([SIG, 'set', view, SET_DIR_WORLD, ids]).slice(0, 20);
-  return want({ kind: 'set', file: `set_${key}.png`, ids, view, what });
+  const key = sha([SIG, 'set', view, SET_DIR_WORLD, ids, ...(dir ? [dir] : [])]).slice(0, 20);
+  return want({ kind: 'set', file: `set_${key}.png`, ids, view, what, ...(dir ? { dir } : {}) });
 }
 function thumbPicture(i, pos, row) {
   const key = sha([SIG, 'thumb', row.sub ? idsOf(row.units).sort() : [row.file, (units[row.units[0]].info && units[row.units[0]].info.config) || '']]).slice(0, 20);
@@ -337,10 +338,10 @@ function describe() {
   }).filter((g) => g.rows.length);
   const tools = new Map();
   for (const st of steps) for (const t of st.tools) tools.set(t, (tools.get(t) || 0) + 1);
-  const everything = units.filter((u) => plan.firstStep[u.index] >= 0).map((u) => u.index);
+  const everything = units.filter((u) => plan.firstStep[u.index] >= 0 && !plan.replaced.has(u.index)).map((u) => u.index);      // the finished machine, as the web page's cover shows it
   return {
     steps, chapters, groups, placed, optionalParts, tools: [...tools].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
-    cover: setPicture(everything.length ? everything : units.map((u) => u.index), COVER_VIEW, 'the finished machine'),
+    cover: setPicture(everything.length ? everything : units.map((u) => u.index), COVER_VIEW, 'the finished machine', coverView(doc)),
     proposed: steps.filter((s) => s.proposed).length, doubts: steps.filter((s) => s.doubts.length).length,
   };
 }
@@ -497,12 +498,12 @@ async function capturePictures(browser, url) {
     const dir = setDir();
     const sets = { version: 1, model: doc.model || 'model/model.glb', chapters: [], steps: [], cables: [] };
     setJobs.forEach((job, k) => {
-      const laid = (doc.cables || []).filter((c) => job.ids.includes('cable:' + c.id)).map((c) => ({ id: `${k}/${c.id}`, name: c.name, d: c.d, colour: c.colour, on: c.on, points: c.points }));
+      const laid = (doc.cables || []).filter((c) => job.ids.includes('cable:' + c.id)).map((c) => ({ ...Object.fromEntries(['pair', 'twist', 'plug at start', 'plug at end', 'plug colour', 'side at start', 'side at end'].filter((f) => f in c).map((f) => [f, c[f]])), id: `${k}/${c.id}`, name: c.name, d: c.d, colour: c.colour, on: c.on, points: c.points }));
       const parts = job.ids.filter((id) => !id.startsWith('cable:'));
       sets.cables.push(...laid);
       sets.chapters.push({ id: `a${k}`, title: '', context: [] }, { id: `b${k}`, title: '', context: [`a${k}`] });
-      sets.steps.push({ id: `a${k}`, chapter: `a${k}`, title: '', text: '', parts: parts.length ? [{ units: parts, from: [0, 0, 0], motion: 'appear', spin: false }] : [], ...(laid.length ? { cables: laid.map((c) => c.id) } : {}), camera: { dir, fit: null }, status: 'approved', flags: [] });
-      sets.steps.push({ id: `b${k}`, chapter: `b${k}`, title: '', text: '', parts: [], camera: { dir, fit: null }, status: 'approved', flags: [] });
+      sets.steps.push({ id: `a${k}`, chapter: `a${k}`, title: '', text: '', parts: parts.length ? [{ units: parts, from: [0, 0, 0], motion: 'appear', spin: false }] : [], ...(laid.length ? { cables: laid.map((c) => c.id) } : {}), camera: { dir: job.dir || dir, fit: null }, status: 'approved', flags: [] });
+      sets.steps.push({ id: `b${k}`, chapter: `b${k}`, title: '', text: '', parts: [], camera: { dir: job.dir || dir, fit: null }, status: 'approved', flags: [] });
     });
     const name = '__print_sets.json';
     const rel = [...stepsFile.split(/[\\/]/).slice(0, -1), name].map(encodeURIComponent).join('/');

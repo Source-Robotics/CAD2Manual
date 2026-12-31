@@ -18,8 +18,8 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { Pipeline } from './gfx.js';
-import { loadModel, fetchJson, addCables, growCable, drawCable, ROUND as ROUND_TUBE } from './model.js';
-import { buildPlan, evaluate, makeState, fitBoxes, partsList, ease, seriousFlags, manualState, chapterNeeds, readingWords, optionalOf, linksOf, alongWay, drawnAlong } from './plan.js';
+import { loadModel, fetchJson, addCables, growCable, drawCable } from './model.js';
+import { buildPlan, evaluate, makeState, fitBoxes, partsList, ease, seriousFlags, manualState, chapterNeeds, readingWords, optionalOf, linksOf, alongWay, drawnAlong, coverView, coverNote } from './plan.js';
 import { fitView, blendViews, applyView, setClip, viewOf, withCamera } from './view.js';
 import { Questions } from './questions.js';
 import { partName, kindName, toolName, subAssembly, stringifySteps, writerFor } from './names.js';
@@ -44,10 +44,11 @@ function shownAs(file, kind) {
 const q = new URLSearchParams(location.search);
 const CAPTURE = q.get('capture') === '1';
 const SHOW_UI = !CAPTURE || q.get('ui') === '1';
-const REVIEW = q.get('review') === '1' && SHOW_UI;
+const READER = document.documentElement.dataset.edition === 'reader';      // a folder for a web site (make_web.mjs): it shows its own manual and nothing else, whatever a link asks for
+const REVIEW = q.get('review') === '1' && SHOW_UI && !READER;
 const CARDS = SHOW_UI && !CAPTURE && !REVIEW;     // a reader gets an opening card per chapter; a reviewer and a capture do not
 const AUTO = REVIEW && q.get('auto') !== '0';     // review mode saves by itself and follows the file on disk
-const STEPS_URL = q.get('steps') || 'data/steps.json';
+const STEPS_URL = (!READER && q.get('steps')) || 'data/steps.json';
 const FOV = 26;                 // degrees, vertical: a long lens, close to a technical drawing
 let look = lookOf(START);       // the colours of the page and of the 3D picture, see applySettings()
 const GHOST = 0.2;              // opacity of the parts that are drawn see-through because they hide the step's parts
@@ -295,8 +296,8 @@ function calloutsOf(i) {
 
 /** Where the two ends of a cable are drawn now (CAD mm). */
 function cableEnds(u) {
-  const p = u.tube.geo.attributes.position, first = (u.tube.rings + 1) * (ROUND_TUBE + 1), at = u.node.matrix.elements;
-  return [first, first + ROUND_TUBE + 2].map((k) => [p.getX(k) + at[12], p.getY(k) + at[13], p.getZ(k) + at[14]]);
+  const at = u.node.matrix.elements;
+  return u.tube.ends.map((q) => [q[0] + at[12], q[1] + at[13], q[2] + at[14]]);
 }
 
 /** The sprite number k of the labels, made when it is needed. */
@@ -1004,10 +1005,19 @@ function chapterView(chapterId) {
   return v && v.up ? { dir: v.dir.clone(), up: v.up.clone() } : null;
 }
 
+/**
+ * For the picture of the finished machine: the side the manual says it is seen from (cover.view of the steps file, CAD axes),
+ * with the model's own up. Else null: the usual view.
+ */
+function finishedView() {
+  const d = coverView(app.doc);
+  return d ? { dir: new THREE.Vector3(d[0], d[1], d[2]).applyMatrix3(app.model.bounds.rot).normalize(), up: null } : null;
+}
+
 function thumbnail(key, unitIdx, size = 168, lines = 0, view = null) {
   if (!unitIdx.length) return '';                       // nothing to show (a chapter of actions only): no picture, not an empty one
   if (look.theme !== 'light') key += '|' + look.theme;
-  if (view) key += '^' + [...view.dir.toArray(), ...view.up.toArray()].map((x) => x.toFixed(4)).join(',');
+  if (view) key += '^' + [...view.dir.toArray(), ...(view.up ? view.up.toArray() : [])].map((x) => x.toFixed(4)).join(',');
   if (app.thumbs.has(key)) return app.thumbs.get(key);
   const { model, pipe } = app;
   const b = model.bounds;
@@ -1032,7 +1042,7 @@ function thumbnail(key, unitIdx, size = 168, lines = 0, view = null) {
     }
   }
   // one part: look at it along its own axes, as its drawing would; several units: the usual view from above;
-  // view (see chapterView): as the last step of the chapter that built it shows it
+  // view (see chapterView): as the last step of the chapter that built it shows it; or (see finishedView) from the side the manual says
   const dir = view ? view.dir.clone() : new THREE.Vector3(1, 0.62, 0.9).normalize();
   if (!view && unitIdx.length === 1) dir.transformDirection(model.units[unitIdx[0]].node.matrixWorld);
   const v = fitView(pts, dir, FOV, 1, 0.84, view ? view.up : null);
@@ -1468,7 +1478,9 @@ const coverUnder = () => { const c = app.card; return !c ? null : c.cover && c.a
 /** The links of the project and how the manual is used: on the cover, and on the card behind the button "?". */
 const TOUCH = window.matchMedia('(pointer: coarse)').matches;
 function cardHelp(on) {
-  const cover = (app.doc && app.doc.cover) || {}, links = on ? linksOf(cover) : [];
+  const cover = (app.doc && app.doc.cover) || {}, links = on ? linksOf(cover) : [], note = on ? coverNote(app.doc) : '';
+  $('#ccNote').hidden = !note;                           // the manual's own notice, for example that it is a first version: above everything else of the card
+  $('#ccNote').textContent = note;
   $('#ccLinksBox').hidden = !links.length;
   $('#ccLinks').replaceChildren(...links.map((x) => {
     const li = el('li'), a = el('a', null, x.text);
@@ -1547,7 +1559,7 @@ function showCover(auto, house = false) {
   $('#ccTitle').textContent = manualTitle();
   setOptional($('#ccOptional'), null);
   const all = app.model.units.filter((u) => app.plan.firstStep[u.index] >= 0 && !app.plan.replaced.has(u.index)).map((u) => u.index);
-  $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('cover', all, 760, 2.2));
+  $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('cover', all, 760, 2.2, finishedView()));
   $('#ccPic').alt = `${manualTitle()}, finished`;
   cardNeeds(need);
   cardHelp(true);
@@ -2961,7 +2973,7 @@ async function start() {
       let visible = 0;
       for (const u of model.units) if (u.node.visible) visible++;
       return { frame: pipe.frames, step: app.plan.steps[i].src.id, t: app.t, visible, pale: model.units.filter((u) => u.node.visible && u.pale > 0.5).length, moving: app.state.moving, trails: app.state.trails.length, ghosts: seeThrough(i, app.t).map((ui) => model.units[ui].id), rings: locatorOf(i).rings.length, share: locatorOf(i).share,
-        named: calloutsOf(i).list.map((c) => c.text), labels: labelSprites.filter((x) => x.visible && x.material.opacity > 0.02).map(labelBox), cables: model.units.filter((u) => u.cable && u.node.visible).map((u) => ({ id: u.id, shown: u.grown, ends: cableEnds(u) })) };
+        named: calloutsOf(i).list.map((c) => c.text), labels: labelSprites.filter((x) => x.visible && x.material.opacity > 0.02).map(labelBox), cables: model.units.filter((u) => u.cable && u.node.visible).map((u) => ({ id: u.id, shown: u.grown, ends: cableEnds(u), shapes: u.tube.parts.map((x, k) => ({ colour: x.colour, plug: !!x.plug, of: x.geo.index.count, drawn: Math.min(x.geo.index.count, x.geo.drawRange.count), box: (x.geo.boundingBox || (x.geo.computeBoundingBox(), x.geo.boundingBox)).getSize(new THREE.Vector3()).toArray(), mid: x.geo.boundingBox.getCenter(new THREE.Vector3()).toArray(), seen: u.meshes[k].visible })) })) };
     },
     steps: () => app.plan.steps.map((s, i) => ({ index: i, id: s.src.id, chapter: s.src.chapter, chapterTitle: chapterTitle(s.src.chapter), title: s.src.title || '', status: s.src.status || 'proposed', flags: (s.src.flags || []).length, serious: seriousFlags(s.src).length, units: s.own.length, shows: s.names.map((g) => g.text), optional: chapterOptional(s.src.chapter) !== null, words: readingWords(s.src), ...s.timing })),
     problems: () => app.plan.problems,
@@ -3030,7 +3042,7 @@ async function start() {
     },
     /**
      * A still picture of units seated, in their own colours, on white: a PNG data URL of size x size pixels.
-     * what: nothing (every unit a step places: the finished machine), a chapter id (the chapter when it is finished, with
+     * what: nothing (every unit a step places: the finished machine, from the side the manual says: cover.view), a chapter id (the chapter when it is finished, with
      * what is shown around it; '' when that is nothing, a chapter of actions without parts) or a list of unit ids.
      * lines: line width in pixels relative to the 3D view at pixel ratio 1.
      */
@@ -3048,7 +3060,7 @@ async function start() {
       if (!list.length) throw new Error('nothing to show');
       size = Math.min(1200, Math.max(16, Math.round(size) || 720));
       lines = Number.isFinite(lines) && lines > 0 ? lines : 1;
-      return thumbnail(`picture:${what == null ? '' : Array.isArray(what) ? list.join('.') : 'chapter:' + what}@${size}/${lines}`, list, size, lines, what == null || Array.isArray(what) ? null : chapterView(what));
+      return thumbnail(`picture:${what == null ? '' : Array.isArray(what) ? list.join('.') : 'chapter:' + what}@${size}/${lines}`, list, size, lines, what == null ? finishedView() : Array.isArray(what) ? null : chapterView(what));
     },
     /** Forget the part and chapter pictures made so far, so that the next call draws them again (tools draw twice and compare). */
     forget() { app.thumbs.clear(); },

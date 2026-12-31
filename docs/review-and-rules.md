@@ -192,6 +192,7 @@ Your own sub-assemblies and steps without parts, explained [below](#modules-acti
 | `{ "rule": "motors", "calibrate": true }` | a module for every motor that carries its own driver board; with `calibrate` they are all built first and calibrated in one step |
 | `{ "rule": "action", "title": "...", "text": "...", "after": "<part>" }` | a step without parts |
 | `{ "rule": "optional", "units": [...], "after": "<chapter>", "title": "...", "condition": "..." }` | a chapter that only some people build |
+| `{ "rule": "chapter", "units": [...], "after": "<chapter>", "title": "..." }` | a chapter of its own that everybody builds |
 
 What a step says and shows:
 
@@ -200,7 +201,7 @@ What a step says and shows:
 | `{ "rule": "name", "file": "GT2 pulley 60T", "name": "large pulley" }` | what the manual calls a part. With `"unit"` instead of `"file"` only this copy |
 | `{ "rule": "step", "part": "Controller board", "title": "...", "text": "...", "tools": ["tweezers"], "note": "...", "warning": "...", "pictures": [...], "links": [...], "view": [0, 0, 1], "from": [-1, 0, 0] }` | one or more of these. `from` is the side the part comes from, in CAD axes; it is shown even when that way is not free, with the usual mark. `"away": 40` beside it says how far out the part starts, in millimetres: for a nut that starts inside a housing. `path` instead of `from` is a way in with corners: the points the part goes through, start first, as offsets from its place in millimetres. `"path": [[0, 0, 60], [0, -4, 0]]` brings it straight down 4 mm beside its place and then moves it over. The planner measures every stretch. `"held off": { "units": ["shaft-1"], "by": [0, 0, 5] }` beside `from` is for parts that are held beside their place while the others of the step go in, and are let down at the end, for example a shaft that is lifted until it is over its hole. `view` is the side the reader looks from. For `pictures` and `links` see [below](#your-own-photos) |
 | `{ "rule": "cable", "id": "motor-power", "name": "Motor cable", "on": "Controller board-1", "points": [...] }` | a cable to draw in the picture, explained [below](#cables) |
-| `{ "rule": "cover", "links": [...], "tips": [...] }` | what the first page of the manual shows besides the parts: links to the project, and tips of your own under those for using the page |
+| `{ "rule": "cover", "links": [...], "tips": [...], "view": [-1, 0, 0.5], "note": "..." }` | what the first page of the manual shows besides the parts: links to the project, and tips of your own under those for using the page. `view` is the side the finished machine is seen from in the picture of that page, in CAD axes as in a `step` rule; the video and the PDF use the same picture. Without it the machine is seen from the usual side. `note` is a notice of one or two sentences at the top of that page and of the help, for example that the manual is a first version; the page shows it, the video and the PDF do not |
 | `{ "rule": "accept", "part": "Spindle", "flag": "NOT HELD", "why": "it sits tight in the bearings" }` | the step is right as it is: the mark goes, and your reason and what was measured stay as a note. `"show": false` leaves the note out |
 | `{ "rule": "overlap meant", "part": "Spindle", "why": "press fit" }` | the same for a `BLOCKED` mark |
 | `{ "rule": "screw", "file": "ISO 4762 M4x12", "thread": 4, "length": 14, "head": "button head", "tool": "hex-2.5" }` | one or more of the four, when the CAD shows another screw than the one you use |
@@ -266,6 +267,23 @@ way, however they stand in the CAD. That suits a step that treats several finish
             "ISO 7380 M3x5-1", "ISO 7380 M3x5-2", "ISO 7380 M3x5-3", "ISO 7380 M3x5-4"] }
 ```
 
+**A chapter of its own that everybody builds** is written the same way, as `"rule": "chapter"` and without a condition. Its
+parts are built directly after the chapter you name, and every later chapter shows them. Use it for parts you fit at
+another place than the CAD's structure suggests.
+
+An optional chapter can take the place of such a chapter: a tool where a cover plate sits. Name that chapter's title in
+`"instead of"`:
+
+```json
+{ "rule": "chapter", "after": "Turntable", "title": "Cover plate", "units": ["<the plate and its screws>"] },
+{ "rule": "optional", "after": "Base", "title": "Tool instead of the cover plate",
+  "condition": "Only if you want the tool. It takes the place of the cover plate.",
+  "instead of": "Cover plate", "units": ["<the tool and its screws>"] }
+```
+
+While the optional chapter is built, the parts of the other chapter are not in the picture and not in the way. The picture
+of the finished machine, on the first page and in the list of manuals, shows what everybody builds.
+
 ### Cables
 
 A cable is usually not in the CAD, and yet the reader has to know where it goes. Draw its way:
@@ -288,6 +306,15 @@ A cable is usually not in the CAD, and yet the reader has to know where it goes.
   `"instead of": "motor-power"` takes the loose end away and draws the cable as it lies now. Neither counts as a new part, unless you add
   `"new part": true` (an extension that is plugged on).
 - A cable that is laid in an optional chapter is gone after that chapter, like its parts.
+- `"pair": "#d8232f"` draws two wires side by side instead of one tube: the first in `colour`, the second in this colour, each `d`
+  thick. `"twist": 12` winds them around each other once in 12 mm, so that both colours show from every side.
+- `"plug at start": [5, 5.8, 7]` and `"plug at end"` draw a housing at that end of the way: width, thickness and length in
+  millimetres. Its length runs back along the cable, its width along the two wires of a pair. `"plug colour"` paints it; without it
+  the housing is off-white. Give two pieces that are plugged together one long housing on the piece that comes later.
+- `"side at start": [0, 0, 1]` and `"side at end"` turn a pair and its plugs: the direction, in CAD axes, in which the first wire
+  lies at that end, seen from the middle of the cable. The width of a plug runs the same way. Use it where a pair goes on as two
+  single wires, so that each wire meets its own colour, and where a plug has to sit square in its socket. With both and a `twist`,
+  the page takes the number of turns nearest to the twist that fits both ends.
 
 The planner does not measure whether a cable fits: look at the picture from all sides.
 

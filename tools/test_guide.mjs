@@ -38,10 +38,10 @@ const way = (y, end) => [[-46, y, 20], [-46, y, 60], [0, y, 90], [60, y, end]];
 doc.cables = [
   { id: 'power', name: 'Power cable, 20 cm', label: 'to the motor', d: 4, colour: '#c8372d', on: 'Controller board-1', points: way(-6, 90) },
   { id: 'data', name: 'Data cable, 20 cm', label: 'to the motor', d: 4, colour: '#2f6fc4', on: 'Controller board-1', points: way(6, 90) },
-  { id: 'data-2', name: 'Data cable, 20 cm', d: 4, colour: '#2f6fc4', on: 'Controller board-1', points: [[60, 6, 90], [80, 6, 70]], continues: 'data' },
+  { id: 'data-2', name: 'Data cable, 20 cm', d: 2, colour: '#f4f4f0', pair: '#2f6fc4', twist: 10, 'plug at start': [6, 4, 5], 'plug at end': [6, 4, 8], 'plug colour': '#c9b98a', 'side at start': [1, 0, 1], 'side at end': [0, 3, 0], on: 'Controller board-1', points: [[60, 6, 90], [80, 6, 70]], continues: 'data' },
   { id: 'power-2', name: 'Power cable, 20 cm', d: 4, colour: '#c8372d', on: 'Controller board-1', points: way(-6, 75), 'instead of': 'power' },
   { id: 'data-other', name: 'Data cable, 20 cm', d: 4, colour: '#2f6fc4', on: 'Controller board-1', points: way(6, 40), 'instead of': 'data' },
-  { id: 'held', name: 'Extension of the data cable', d: 4, colour: '#2f6fc4', on: 'Turntable head-1/Bearing block-1', points: [[0, 0, 60], [30, 6, 95], [60, 6, 90]], continues: 'data', 'new part': true },
+  { id: 'held', name: 'Extension of the data cable', d: 2, colour: '#22252b', pair: '#c8372d', 'plug at start': [6, 4, 7], 'side at start': [0, 1, 0], on: 'Turntable head-1/Bearing block-1', points: [[0, 0, 60], [30, 6, 95], [60, 6, 90]], continues: 'data', 'new part': true },
   { id: 'held-on', name: 'Extension of the data cable', d: 4, colour: '#2f6fc4', on: 'Base plate-1', points: [[0, 0, 60], [-20, 0, 40]], continues: 'held' },
   { id: 'tied', name: 'Sensor cable', d: 4, colour: '#2f6fc4', on: 'Turntable head-1/Bearing block-1', points: [[-60, 0, 20], [-40, 0, 40], [0, 0, 60]], held: true },
   { id: 'tied-on', name: 'Sensor cable', d: 4, colour: '#2f6fc4', on: 'Base plate-1', points: [[-60, 0, 20], [-80, 0, 20]], continues: 'tied' },
@@ -171,12 +171,22 @@ async function cables() {
   const c = await seek(page, 'turntable-060', 1);
   ok('a cable on a part that slides in is plugged in from the start and comes in with it', film.every(([x, a, b]) => x === 1 && off(a.map((v, k) => v - b[k])) < 0.01) && off(film[0][1]) > 5 && off(film[40][1]) < 0.01 && shown(c, 'data') === 1, film.map(([x, a, b]) => [x, off(a), off(b)].map((v) => +v.toFixed(1))));
   const list = (id) => page.evaluate((i) => window.__player.describe(i).parts.map((p) => [p.count, p.name]), id);
-  const grown = [];
-  for (let k = 0; k <= 40; k++) grown.push(shown(await seek(page, 'motor-unit-mount-030', k / 40), 'data-2'));
+  const grown = [], pair = [], shapes = (r, id) => (r.cables.find((k) => k.id === 'cable:' + id) || { shapes: [] }).shapes;
+  for (let k = 0; k <= 40; k++) { const r = await seek(page, 'motor-unit-mount-030', k / 40); grown.push(shown(r, 'data-2')); pair.push(shapes(r, 'data-2')); }
   ok('a cable on a part that is there grows along its way', grown[0] === 0 && grown.every((x, k) => !k || x >= grown[k - 1]) && grown.filter((x) => x > 0 && x < 1).length > 4 && grown[40] === 1, grown.map((x) => +x.toFixed(2)));
+  const whole = pair[40], half = pair[grown.findIndex((x) => x > 0.3 && x < 0.7)] || [];
+  ok('"pair": two wires in their colours, each as thick as "d", wound around each other; a plain cable is one tube', whole.map((x) => x.colour + (x.plug ? ' plug' : '')).join() === '#f4f4f0,#2f6fc4,#c9b98a plug,#c9b98a plug' && whole[0].of === whole[1].of && whole.every((x) => x.drawn === x.of && x.seen)
+    && shapes(c, 'power').length === 1 && shapes(c, 'power')[0].colour === '#c8372d', [whole, shapes(c, 'power')]);
+  const size = (x) => x.box.slice().sort((a, b) => a - b).map((v) => +v.toFixed(2));
+  ok('"plug at start", "plug at end": a housing of that size at each end, the first from the first moment, the last when the cable is whole', near(size(whole[2]), [4, 7.78, 7.78], 0.05) && near(size(whole[3]), [6, 8.49, 8.49], 0.05)
+    && half.length === 4 && half[2].drawn === half[2].of && half[3].drawn === 0 && half[0].drawn === half[1].drawn && half[0].drawn > 0 && half[0].drawn < half[0].of, [whole.map(size), half]);
+  ok('"side at start", "side at end": the width of a plug runs that way, and a twist is rounded so that both ends fit', near([whole[2].box[1], whole[3].box[1]], [4, 6], 0.05), whole.map((x) => x.box));
   const tow = [];
   for (let k = 0; k <= 20; k++) { const r = await seek(page, 'turntable-head-mount-010', k / 20); tow.push({ head: await moved('Turntable head-1/Bearing block-1'), ends: ends(r, 'held'), on: shown(r, 'held-on'), tied: ends(r, 'tied'), tiedOn: shown(r, 'tied-on'), bench: await moved('cable:bench'), benchOn: shown(r, 'bench-on') }); }
   ok('a cable that is joined to one that is there keeps that end and is drawn along by the other', off(tow[0].head) > 5 && tow.every((x) => near(x.ends[1], [60, 6, 90], 0.05) && near(x.ends[0], [0, 0, 60].map((v, k) => v + x.head[k]), 0.05)), [tow[0], tow[20]]);
+  const towed = shapes(await seek(page, 'turntable-head-mount-010', 0), 'held'), there = shapes(await seek(page, 'turntable-head-mount-010', 1), 'held');
+  ok('a pair with a plug is drawn along as a whole, and is as it was when the part is in its place', towed.length === 3 && there.length === 3 && towed[2].plug && towed[0].box[2] > there[0].box[2] + 3 && near(towed[0].box, towed[1].box, 2.1), [towed, there]);
+  ok('"side at start" alone: the first wire of a pair without a twist lies on that side', there[0].mid[1] - there[1].mid[1] > 1, there.map((x) => x.mid));
   ok('what leads it on comes after the part', tow.every((x) => x.on === 0 || off(x.head) < 0.01) && tow[20].on === 1, tow.map((x) => +x.on.toFixed(2)));
   ok('"held" keeps the end away from the part in its place, and what leads it on is there from the start', tow.every((x) => near(x.tied[0], [-60, 0, 20], 0.05) && near(x.tied[1], [0, 0, 60].map((v, k) => v + x.head[k]), 0.05) && x.tiedOn === 1), [tow[0].tied, tow[20].tied]);
   ok('a cable from the bench comes with its part, and what leads it on waits for it', tow.every((x) => near(x.bench, x.head) && (x.benchOn === 0 || off(x.head) < 0.01)) && tow[20].benchOn === 1, tow.map((x) => +x.benchOn.toFixed(2)));

@@ -5,6 +5,7 @@
 // The manual is the small one tools/test_player.mjs plays too, cut out of the example turntable (built in .cache when it is not there).
 // Everything is written into .cache/web-test-<pid>, which is removed afterwards. Exit code 1 if a check fails.
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +14,7 @@ import { createServer, listen, buildPlayer } from '../player/serve.mjs';
 import { buildPlan, manualState } from '../player/src/plan.js';
 import { modelOf } from '../player/src/edit.js';
 import { launch } from './browser.mjs';
-import { makeWeb, readerModel, saysWhere } from './make_web.mjs';
+import { makeWeb, readerModel, readerSteps, saysWhere } from './make_web.mjs';
 import { exampleManual, sampleManual } from './tests/example.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -62,8 +63,8 @@ doc.steps[1].pictures = [{ file: 'pictures/plain.jpg', text: 'Here.', by: 'SECRE
 doc.steps[1].notes = [{ kind: 'warning', text: 'Mind the edge.', source: 'SECRET owner', confirmed: true }];
 doc.steps[1].links = [{ url: 'https://example.com/docs?a=1&b=2', text: 'The driver', by: 'SECRET' }, { url: 'https://example.com/home/plain/' }, { url: 'javascript:alert(1)', text: 'SECRET' }];
 doc.steps[2].flags = ['NOT HELD: the plate is loose', 'only a hint, SECRET'];
-doc.cover = { links: [{ url: 'https://example.com/parts', text: 'Parts list', by: 'SECRET' }, { url: 'nowhere', text: 'SECRET' }], tips: ['Red is power.'], note: 'SECRET' };
-doc.cables = [{ id: 'power', name: 'Power cable', d: 3, colour: '#c8372d', on: doc.steps[0].parts[0].units[0], label: 'to the motor', points: [[0, 0, 0], [0, 0, 80]], 'new part': true, held: true, why: 'SECRET' }];
+doc.cover = { links: [{ url: 'https://example.com/parts', text: 'Parts list', by: 'SECRET' }, { url: 'nowhere', text: 'SECRET' }], tips: ['Red is power.'], note: ' A first version. ', draft: 'SECRET', view: [-1, 0.5, 0.25] };
+doc.cables = [{ id: 'power', name: 'Power cable', d: 3, colour: '#c8372d', on: doc.steps[0].parts[0].units[0], label: 'to the motor', points: [[0, 0, 0], [0, 0, 80]], 'new part': true, held: true, pair: '#22252b', twist: 20, 'plug at start': [5, 6, 7], 'plug at end': [5, 6, 9], 'plug colour': '#ece8dc', 'side at start': [1, 0, 0], 'side at end': [0, 1, 0], why: 'SECRET' }];
 doc.steps[1].cables = ['power'];
 fs.writeFileSync(at('steps.json'), JSON.stringify(doc, null, 1));
 const web = path.join(scratch, 'web'), TITLE = 'Turntable <1> & "more"';
@@ -81,7 +82,8 @@ if (only.includes('files')) {
   const plan = (d, p) => { const m = modelOf(p), x = buildPlan(d, m.units, m.mates); return JSON.stringify(x.steps.map((q) => ({ ...q, src: undefined }))) + JSON.stringify(x.problems); };
   ok('the page plans every step from it as from the work folder', plan(doc, parts) === plan(s, newParts));
   ok('the links of a step are handed on, url and text and nothing more', JSON.stringify(s.steps[1].links) === '[{"url":"https://example.com/docs?a=1&b=2","text":"The driver"},{"url":"https://example.com/home/plain/","text":"example.com/home/plain"}]' && s.steps.filter((x) => x.links).length === 1, JSON.stringify(s.steps[1].links));
-  ok('so are the links and tips of the cover, and the cables', JSON.stringify(s.cover) === '{"links":[{"url":"https://example.com/parts","text":"Parts list"}],"tips":["Red is power."]}' && s.cables.length === 1 && s.cables[0].label === 'to the motor' && s.cables[0]['new part'] === true && s.cables[0].held === true && s.steps[1].cables.join() === 'power', JSON.stringify([s.cover, s.cables]));
+  ok('so are the links and tips of the cover, the side its picture is seen from, its notice, and the cables', JSON.stringify(s.cover) === '{"links":[{"url":"https://example.com/parts","text":"Parts list"}],"tips":["Red is power."],"view":[-1,0.5,0.25],"note":"A first version."}' && s.cables.length === 1 && s.cables[0].label === 'to the motor' && s.cables[0]['new part'] === true && s.cables[0].held === true && s.steps[1].cables.join() === 'power'
+    && JSON.stringify([s.cables[0].pair, s.cables[0].twist, s.cables[0]['plug at start'], s.cables[0]['plug at end'], s.cables[0]['plug colour'], s.cables[0]['side at start'], s.cables[0]['side at end']]) === '["#22252b",20,[5,6,7],[5,6,9],"#ece8dc",[1,0,0],[0,1,0]]', JSON.stringify([s.cover, s.cables]));
   ok('a photo that says where it was taken is reported, a plain one is not', r.notes.filter((n) => n.includes('GPS')).length === 1 && r.notes.some((n) => n.includes('from the phone.jpg')), r.notes.join('|'));
   ok('GPS is found in both byte orders, and only when there is some', saysWhere(photo(true, false)) && saysWhere(photo(true, true)) && !saysWhere(photo(false, true)) && !saysWhere(JPG));
   const list1 = exif(true, true), text = Buffer.from('<rdf:Description exif:GPSLatitude="45,48.9N"/>');
@@ -132,7 +134,8 @@ if (only.includes('files')) {
   fs.writeFileSync(path.join(scratch, 'firm.jpg'), photo(true, true)); fs.writeFileSync(at('pictures', 'Logo.jpg'), JPG); fs.writeFileSync(at('pictures', 'Big.JPG'), Buffer.concat([JPG, crypto.randomBytes(300000)]));
   const own1 = (file, more = {}) => { fs.writeFileSync(at('one.json'), JSON.stringify({ ...doc, steps: doc.steps.map((x, k) => (k ? { ...x, pictures: [] } : { ...x, pictures: [{ file, text: '' }] })) })); return { ...args, steps: 'one.json', out: path.join(scratch, 'one'), ...more }; };
   ok('a photo that would take the place of the logo is refused, however it is written', ['pictures/Logo.jpg', 'pictures//logo.jpg'].every((f) => refused(own1(f, { logo: path.join(scratch, 'firm.jpg') })).includes('the name the logo gets')));
-  ok('and one that is written the long way round does not stop the next run', refused(own1('pictures/gone/../plain.jpg')) === '' && refused(own1('pictures/gone/../plain.jpg')) === '');
+  const round = [1, 2].map(() => refused(own1('pictures/gone/../plain.jpg')));
+  ok('and one that is written the long way round does not stop the next run', round.join('') === '', round.join(' | '));
   const load1 = makeWeb(own1('pictures/plain.jpg')).first, load2 = makeWeb(own1('pictures/Big.JPG')).first;
   ok('photos do not count as loaded before the first step, whatever the case of their ending', Math.abs(load2 - load1) < 1000, `${load1} and ${load2}`);
   ok('a logo that says where it was taken is reported too', makeWeb(own1('pictures/plain.jpg', { logo: path.join(scratch, 'firm.jpg') })).notes.some((n) => /^the logo .*GPS/.test(n)));
@@ -188,7 +191,15 @@ if (only.includes('page')) {
   try {
     let page = await open({ width: 1440, height: 900 });
     ok('the manual opens with its cover: name, logo, steps and chapters', (await st(page)).card === '' && (await text(page, '#ccTitle')) === TITLE && await seen(page, '#ccLogo') && (await page.locator('#ccLogo').getAttribute('alt')) === 'A company' && /14 steps . 3 chapters/i.test(await text(page, '#ccKicker')), await text(page, '#ccBox'));
+    ok('the notice of the manual stands on its cover', await seen(page, '#ccNote') && (await text(page, '#ccNote')) === 'A first version.', await text(page, '#ccBox'));
     ok('its name is on the tab and in the bar', (await page.title()) === TITLE + ' \u00b7 assembly manual' && (await text(page, '#docName')) === TITLE);
+    // a link that asks for the review, or for the steps of somebody else: this folder shows its own manual
+    const asked = [], stranger = http.createServer((q, r) => { asked.push(q.url); r.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); r.end(JSON.stringify({ ...doc, title: 'STRANGER' })); }).listen(0, '127.0.0.1');
+    servers.push(stranger);
+    await new Promise((done) => stranger.once('listening', done));
+    const lured = await open({ width: 1200, height: 800 }, `?review=1&auto=0&steps=http://127.0.0.1:${stranger.address().port}/steps.json`);
+    ok('no link can open the review in it or put other steps there', asked.length === 0 && (await lured.title()) === TITLE + ' \u00b7 assembly manual' && (await text(lured, '#ccTitle')) === TITLE && !(await seen(lured, '#rvBar')) && !(await lured.evaluate(() => document.body.classList.contains('review'))), asked.join() + ' ' + await lured.title());
+    await lured.context().close();
     ok('no mark of a proposal anywhere', !(await seen(page, '#manualState')) && !(await seen(page, '#stepMark')) && !(await page.locator('body').innerText()).toLowerCase().includes('propos'));
     const total = (await page.locator('#ccParts .qty').allTextContents()).reduce((n, t) => n + parseInt(t, 10), 0);
     const placed = new Set(doc.steps.flatMap((s) => [...s.parts.flatMap((p) => p.units), ...(s.cables || [])])).size;
@@ -277,6 +288,12 @@ if (only.includes('page')) {
     ok('without a logo Start is a button, not a block', !(await seen(page, '#ccLogo')) && high.every((h) => h >= 40 && h < 60), high.join());
     const marked = (await page.locator('#ccParts li').evaluateAll((l) => l.map((x) => x.textContent))).filter((t) => t.includes('optional'));
     ok('the cover says which parts are only for an optional chapter', marked.length === 2 && marked.some((t) => /^2 \u00d7.*1 of them optional$/.test(t)) && marked.some((t) => /^1 \u00d7.*optional$/.test(t) && !t.includes('of them')), JSON.stringify(marked));
+    // a chapter that is built instead of another keeps saying so for readers: their cover leaves its parts out
+    const swap = structuredClone(extra), kept = swap.chapters.find((c) => c.id === 'extra');
+    kept['instead of'] = ['base'];
+    kept.secret = 1;
+    const forReaders = readerSteps(swap, { final: true }).chapters.find((c) => c.id === 'extra');
+    ok('the steps file for readers keeps what a chapter is built instead of, and nothing it does not know', JSON.stringify(forReaders['instead of']) === '["base"]' && forReaders.optional === 'Only if you want it.' && !('secret' in forReaders), JSON.stringify(forReaders));
     await page.evaluate(() => { document.querySelector('#ccBox').scrollTop = 1e6; });
     const down = await page.evaluate(() => document.querySelector('#ccBox').scrollTop);
     await page.click('#ccGo');
