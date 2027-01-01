@@ -6,6 +6,10 @@ rules and the file formats can still change between releases.
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
+Parts that are put in and taken out again, a manual that is easier to use on a phone, and more help in quick changes.
+
 ### Added
 
 - The text of a step says at its lower edge when it goes on below what is seen, and when a warning waits there. A tap or
