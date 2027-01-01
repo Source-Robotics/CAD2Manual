@@ -316,7 +316,7 @@ def sound(p):
     ids = {u["id"] for u in p.parts["units"]}
     seen = [u for s in p.steps for u in p.units(s)]
     need(set(seen) == ids, "units without a step: %s" % sorted(ids - set(seen))[:5])
-    in_chapter = Counter((s["chapter"], u) for s in p.steps for u in p.units(s))
+    in_chapter = Counter((s["chapter"], u) for s in p.steps for x in s["parts"] if not x.get("out") for u in x["units"])      # taken out again: no second time
     twice = [k for k, n in in_chapter.items() if n > 1]
     need(not twice, "put on twice in one chapter: %s" % twice[:3])
     need([c["id"] for c in p.doc["chapters"] if not any(s["chapter"] == c["id"] for s in p.steps)] == [], "a chapter without steps")
@@ -934,6 +934,63 @@ def screws_before_their_plate_are_one_line():
     said = [f for f in q.steps[q.at("M3_12mm-1")]["flags"] if "fastened before" in f]
     need(len(said) == 1 and re.match(r"^CHECK stack: the 4 .+ are fastened before the .+ is there$", said[0]), "one line for the four screws: %s" % said)
     need(said[0] == "CHECK stack: the 4 M3\u00d712 screws are fastened before the top plate is there", "it names the screws and the plate: %s" % said)
+
+
+@case
+def parts_that_are_taken_out_again():
+    """A "temporary" rule: four short screws sit in the base until the top plate comes. The plan is the one without them, with
+    an entry where they go in and one marked "out" where they leave; planning again, a check as it stands and an approved
+    step keep them; a rule that cannot be followed leaves them out and says so."""
+    parts, meshes = plates()
+    items = lot("M3_6mm", "fastener", screw(6), 12)
+    more, more_meshes = model_of(items, "two_plates")
+    for k, u in enumerate(more["units"]):
+        u.update(mesh=len(meshes) + k, treeOrder=len(parts["units"]) + k)
+    both = dict(parts, units=parts["units"] + more["units"])
+    action = {"rule": "action", "after": "base-1", "title": "Take the short screws out", "text": "Take the four short screws out of the base."}
+    rule = {"rule": "temporary", "units": "M3_6mm", "on": "base-1", "out": "Take the short screws out", "from": [0, 0, 1]}
+    plain = planned("temporary_plain", parts, meshes, rules=[action])
+    p = planned("temporary", both, meshes + more_meshes, rules=[action, rule])
+    short = ["M3_6mm-%d" % k for k in range(1, 5)]
+    bare = lambda steps: [(s["title"], [e for e in ([u for u in x["units"] if u not in short] for x in s["parts"] if not x.get("out")) if e]) for s in steps]
+    need(bare(p.steps) == bare(plain.steps), "apart from them the plan is the one without them: %s" % p.titles())
+    a, b = p.at("base-1"), p.titles().index("Take the short screws out")
+    come, go = p.steps[a]["parts"][-1], p.steps[b]["parts"][-1]
+    need(a < b and come["units"] == short and not come.get("out") and come["spin"] is True and come["motion"] == "slide", "they go in with the base: %s" % p.steps[a]["parts"])
+    need(come["from"][:2] == [0, 0] and abs(come["from"][2] - 21.01) < 0.02, "from above, their length and 12 mm away: %s" % come["from"])
+    need(go == dict(come, out=True), "they leave the way they came: %s" % go)
+    need(sum(1 for s in p.steps for x in s["parts"] if set(short) & set(x["units"])) == 2, "no other entry lists them")
+    need(p.doc["names"].get("M3_6mm") == {"name": "M3\u00d76", "kind": "screw"}, "the parts list calls them by their size: %s" % p.doc["names"].get("M3_6mm"))
+    state = [(r["state"], r["note"]) for r in p.report["rules"] if r["rule"]["rule"] == "temporary"]
+    need(len(state) == 1 and state[0][0] == "applied" and "step %d" % (a + 1) in state[0][1] and "step %d" % (b + 1) in state[0][1], "the report says where: %s" % state)
+    need(not p.flags("BLOCKED") and not p.flags("CANNOT REACH"), "they are no obstacle: %s" % (p.flags("BLOCKED") + p.flags("CANNOT REACH")))
+    # planning again writes the same file
+    path = os.path.join(p.work, "steps.json")
+    was = open(path, "rb").read()
+    code, out = child(ARGS.planner, p.work)
+    need(code == 0 and open(path, "rb").read() == was, "planned again, the steps file is the same: %s" % out[-300:])
+    # measured as it stands: they stay, and nothing is said about them
+    code, out = child(ARGS.planner, p.work, "--as-it-stands")
+    need(code == 0 and "no serious doubt" in out and open(path, "rb").read() == was, "as it stands: %s" % out[-300:])
+    # an approved step keeps them, once
+    p.steps[a]["status"] = "approved"
+    jsave(path, p.doc)
+    code, out = child(ARGS.planner, p.work)
+    q = Plan(p.work, out)
+    need(code == 0 and q.steps[a].get("status") == "approved" and q.steps[a]["parts"] == p.steps[a]["parts"] and q.steps[b]["parts"] == p.steps[b]["parts"],
+         "the approved step has them once: %s" % q.steps[a]["parts"])
+    sound(q)
+    # a rule that names no step: they are left out, and the planner says so
+    work = work_of("temporary", rules=[action, dict(rule, out="No such step")])
+    code, out = child(ARGS.planner, work, "--fresh")
+    q = Plan(work, out)
+    need(code == 0 and "RULE NOT APPLIED" in out and "No such step" in out, "it says that the rule was not followed: %s" % out[-400:])
+    need(not any(set(short) & set(q.units(s)) for s in q.steps) and [r["state"] for r in q.report["rules"] if r["rule"]["rule"] == "temporary"] == ["not applied"],
+         "then no step lists them")
+    # a rule with a mistake in it is reported, not guessed at
+    work = work_of("temporary", rules=[action, dict(rule, on="no_such_part")])
+    code, out = child(ARGS.planner, work, "--fresh")
+    need(code == 0 and "RULE NOT APPLIED" in out and "the part they sit on" in out, "a wrong \"on\" is reported: %s" % out[-400:])
 
 
 @case

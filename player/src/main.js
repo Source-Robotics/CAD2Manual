@@ -769,8 +769,10 @@ function ghostKeys(i) {
   else if (cables.length && !solid.length) end.push(...hidersOf(i, 1, [cables], end));
   keys = [key(0, [])];
   const nE = s.turns;
-  const flying = (tm) => s.entries.filter((e) => e.motion === 'slide' && !e.fromStart && 1 - ease(tm * nE - e.turn) > 0.004 && Math.hypot(e.from[0], e.from[1], e.from[2]) > 1e-6).map((e) => e.units.filter((ui) => !app.model.units[ui].cable));
-  if (s.home.length && flying(0).length) {
+  const flies = (e) => e.motion === 'slide' && !e.fromStart && Math.hypot(e.from[0], e.from[1], e.from[2]) > 1e-6;
+  const onTheWay = (e, tm) => { const p = ease(tm * nE - e.turn); return e.out ? p > 0.004 && p < 0.999 : 1 - p > 0.004; };      // parts that are taken out fly the other way
+  const flying = (tm) => s.entries.filter((e) => flies(e) && onTheWay(e, tm)).map((e) => e.units.filter((ui) => !app.model.units[ui].cable));
+  if (s.home.length && s.entries.some(flies)) {
     const n = Math.min(GHOST_POSES[1], GHOST_POSES[0] * nE);
     for (let j = 0; j < n; j++) {
       const tm = j / n;
@@ -1126,8 +1128,10 @@ function partRow(row) {
   const shown = rowName(row);
   const nm = el('span', 'nm', shown.name);
   if (shown.kind) nm.append(el('span', 'kd', shown.kind));
+  if (row.out) nm.append(el('span', 'out', 'taken out'));
   li.title = shown.line;
   if (row.sub) li.dataset.sub = '1';
+  if (row.out) li.dataset.out = '1';
   li.append(img, el('span', 'qty', (row.sub ? 1 : row.units.length) + ' \u00d7'), nm);
   return li;
 }
@@ -1150,7 +1154,8 @@ function rowInfo(row, size = 168) {
   const shown = rowName(row);
   return {
     name: shown.name,
-    kind: shown.kind,
+    kind: row.out ? [shown.kind, 'taken out'].filter(Boolean).join(', ') : shown.kind,      // the video's card says it too
+    out: row.out === true,
     line: row.sub ? shown.line : shown.name,
     count: row.sub ? 1 : row.units.length,
     sub: !!row.sub,
@@ -1311,7 +1316,8 @@ function showStep(i) {
     $('#photos').dataset.of = key;
   }
 
-  $('#parts').replaceChildren(...partsList(plan, i).map(REVIEW ? menuRow : partRow));
+  // parts that are put in only to be taken out again are set by their rule, not on the page: their rows open no menu
+  $('#parts').replaceChildren(...partsList(plan, i).map((row) => (REVIEW && !row.out && !row.units.some((ui) => plan.goneAt[ui] >= 0) ? menuRow : partRow)(row)));
 
   const tools = $('#tools');
   tools.replaceChildren(...(src.tools || []).map((t) => el('span', null, toolName(t))));
@@ -1540,7 +1546,7 @@ function showChapterCard(chapterId, auto = false) {      // auto: the page shows
   setOptional($('#ccOptional'), cond);
   // the finished chapter: what is on the bench or on the machine after its last step
   const end = app.plan.steps[need.last];
-  $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('chapter:' + chapterId, [...end.home, ...end.own], 420, 2.2, chapterView(chapterId)));
+  $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('chapter:' + chapterId, [...end.home, ...end.own.filter((ui) => !end.taken.includes(ui))], 420, 2.2, chapterView(chapterId)));
   $('#ccPic').alt = `The finished chapter "${chapterTitle(chapterId)}"`;
   cardNeeds(need);
   app.card = { chapter: chapterId, first: need.first, under: coverUnder(), auto };
@@ -3188,7 +3194,7 @@ async function start() {
         const need = chapterNeeds(app.plan, what);
         if (need.first < 0) throw new Error('no such chapter');
         const end = app.plan.steps[need.last];
-        list = [...end.home, ...end.own];
+        list = [...end.home, ...end.own.filter((ui) => !end.taken.includes(ui))];
         if (!list.length) return '';                      // a chapter of actions only: no picture
       }
       if (!list.length) throw new Error('nothing to show');

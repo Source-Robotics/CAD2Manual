@@ -109,7 +109,7 @@ Two more come from your rules:
 
 | Field | Meaning |
 |---|---|
-| `parts` | what arrives. Each entry has `units` (ids from `parts.json`), `motion` (`slide` or `appear`), `from` (where the parts start, as an offset from their place in CAD millimetres), `via` (only when the way in is not straight: the corners it goes round, as offsets like `from`, in the order they are passed), `with` (true: it comes in together with the entry before it, and both pass their corners at the same time) and `spin` (they turn like a screw). A step that lists parts an earlier chapter placed moves them as one piece. An empty list is an action |
+| `parts` | what arrives. Each entry has `units` (ids from `parts.json`), `motion` (`slide` or `appear`), `from` (where the parts start, as an offset from their place in CAD millimetres), `via` (only when the way in is not straight: the corners it goes round, as offsets like `from`, in the order they are passed), `with` (true: it comes in together with the entry before it, and both pass their corners at the same time) and `spin` (they turn like a screw). A step that lists parts an earlier chapter placed moves them as one piece. An entry with `"out": true` takes its parts out again: an earlier step put them in, here they leave along `from`, and no later step shows them. An empty list is an action |
 | `show` | chapters whose finished work is shown for this step only |
 | `places` | only for things that stand in a row: per chapter of `show` the `matrix` that moves its parts there (16 numbers, row by row, CAD millimetres) and the `box` they are in then |
 | `cables` | the ids of the cables that are laid in this step |

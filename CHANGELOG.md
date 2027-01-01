@@ -18,6 +18,9 @@ rules and the file formats can still change between releases.
 - Quick changes: after a step was moved or merged, the page points out a title or text that names a part which is not
   there at that point any more.
 - When the review page loads again for a new model, it says that undo starts anew.
+- Parts that are put in and taken out again later, such as screws that hold a board until its cover goes on or a
+  transport lock: the rule `temporary`. The picture shows them go in and come out, and the step that takes them out
+  lists them as taken out.
 
 ### Fixed
 

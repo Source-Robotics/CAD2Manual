@@ -9,7 +9,7 @@
 // read. The manual the test plays is a small one of its own, 14 steps cut out of that model (tests/example.mjs:
 // sampleManual), so that every check knows what must be on the screen, whatever the model is.
 // Exit code 1 if a check fails. --shots keeps screenshots of the states it visits.
-import { wayLeft, buildPlan, makeState, evaluate, partsList, insteadOf, coverView, coverNote } from '../player/src/plan.js';
+import { wayLeft, buildPlan, makeState, evaluate, partsList, chapterNeeds, outMoment, insteadOf, coverView, coverNote } from '../player/src/plan.js';
 import { modelOf } from '../player/src/edit.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1131,6 +1131,61 @@ try {
       /^warning:.*is built instead of the chapter "plate" but shows it/.test(told(planOf(shows)).join()) && /^warning:.*has an "instead of" but is not optional/.test(told(planOf(plain)).join()) && planOf(plain).replaced.size === 0 &&
       /^error:.*unknown chapter "nowhere" in "instead of"/.test(told(planOf(lost)).join()) && /^warning:.*"instead of" that is not a list of chapter ids/.test(told(planOf(text)).join()) && planOf(text).replaced.size === 0,
       [shows, plain, lost, text].map((d) => told(planOf(d)).join()).join(' | '));
+  }
+  // Parts that are taken out again: an entry with "out": true. The new parts of one step leave in a later step; from the step
+  // after that they are in no picture, the finished machine is shown without them, and the list of all parts still counts them.
+  {
+    const M = modelOf(PARTS), planOf = (doc) => buildPlan(doc, M.units, M.mates), plain = planOf(sample), doc = structuredClone(sample);
+    const later = (u, i) => doc.steps.slice(i + 1).some((s) => (s.parts || []).some((p) => p.units.includes(u)));
+    const fits = (p, i) => p.motion !== 'appear' && Array.isArray(p.from) && Math.hypot(...p.from) > 1 && p.units.every((u) => plain.firstStep[plain.byId.get(u).index] === i && !later(u, i));
+    const homeIn = (pl, i, list) => list.every((x) => pl.steps[i].home.includes(x));
+    let a = -1, entry = null, after = [];
+    doc.steps.forEach((s, i) => { for (const p of s.parts || []) { const at = doc.steps.map((_, j) => j).filter((j) => j > i && fits(p, i) && homeIn(plain, j, p.units.map((u) => plain.byId.get(u).index))); if (at.length > after.length) { a = i; entry = p; after = at; } } });
+    const ids = entry ? entry.units : [], ui = ids.map((u) => plain.byId.get(u).index), b = after[Math.floor((after.length - 1) / 2)];
+    const leave = { units: ids, from: entry ? entry.from.slice() : [0, 0, 1], motion: 'slide', spin: !!(entry && entry.spin), out: true };
+    if (b !== undefined) doc.steps[b].parts = [...(doc.steps[b].parts || []), leave];
+    const plan = planOf(doc), s = plan.steps[b], st = makeState(M.units.length), T = s.timing, turn = s.entries.at(-1).turn;
+    const at = (t) => { evaluate(plan, b, t, st); return { seen: ui.map((x) => st.visible[x]).join(''), off: ui.map((x) => [...st.offset.slice(x * 3, x * 3 + 3)]), spin: ui.map((x) => st.spin[x]), trails: st.trails.length, moving: st.moving }; };
+    const inTurn = (k, f) => T.camEnd + ((k + f) / s.turns) * (T.moveEnd - T.camEnd), along = (o) => { const f = leave.from, l = Math.hypot(...f), d = (o[0] * f[0] + o[1] * f[1] + o[2] * f[2]) / l; return Math.hypot(o[0] - f[0] * d / l, o[1] - f[1] * d / l, o[2] - f[2] * d / l) < 1e-3 ? d / l : NaN; };
+    const start = at(0), mid = at(inTurn(turn, 0.5)), end = at(1), gone = after.filter((i) => i > b);
+    ok('taken out: the sample has parts to try it on, with steps before and after', a >= 0 && b > a && gone.length > 0 && ids.length > 0, JSON.stringify({ a, b, after, ids }));
+    ok('taken out: the file has no new problem, and the plain one knows no such parts', plan.problems.length === plain.problems.length && plain.goneAt.every((g) => g === -1) && plain.steps.every((x) => x.taken.length === 0), plan.problems.filter((x) => !plain.problems.some((y) => y.text === x.text)).map((x) => x.text).join(' | '));
+    ok('taken out: they stay where they were until that step, and are in no picture after it', after.filter((i) => i < b).every((i) => homeIn(plan, i, ui)) && gone.every((i) => !ui.some((x) => plan.steps[i].home.includes(x) || plan.steps[i].own.includes(x))) && ui.every((x) => plan.goneAt[x] === b && plan.replaced.has(x)) && s.taken.join() === ui.join(), JSON.stringify({ a, b, after, before: after.filter((i) => i < b).map((i) => homeIn(plan, i, ui)), gone: gone.map((i) => [plan.steps[i].home.includes(ui[0]), plan.steps[i].own.includes(ui[0])]), goneAt: ui.map((x) => plan.goneAt[x]), replaced: ui.map((x) => plan.replaced.has(x)), taken: s.taken }));
+    ok('taken out: at the start of the step they are in their place, half way they are on the way out, at the end they are gone', /^1+$/.test(start.seen) && start.off.every((o) => Math.hypot(...o) < 1e-6) && /^1+$/.test(mid.seen) && mid.off.every((o) => Math.abs(along(o) - 0.5) < 1e-3) && /^0+$/.test(end.seen) && mid.trails > 0 && mid.moving === ids.length && end.moving === 0, JSON.stringify({ start: start.seen, mid: mid.off.map(along), end: end.seen, trails: mid.trails }));
+    // the still picture of such a step: the parts at the end of their way, each joined to its place by a line
+    const tOut = outMoment(plan, b); evaluate(plan, b, tOut === null ? 1 : tOut, st);
+    const stillOff = ui.map((x) => along([...st.offset.slice(x * 3, x * 3 + 3)])), seats = ui.map((x) => M.units[x].centre), f = leave.from;
+    const joined = st.trails.map((l) => [seats.some((c) => Math.hypot(l[0] - c[0], l[1] - c[1], l[2] - c[2]) < 1e-3) || st.trails.length === 1, Math.hypot(l[3] - l[0], l[4] - l[1], l[5] - l[2]) / Math.hypot(...f)]);
+    ok('taken out: the moment for a still picture shows them at the end of their way, joined to their place; a step that takes nothing out has none', tOut !== null && outMoment(plain, b) === null && outMoment(plan, a) === null
+      && ui.every((x) => st.visible[x] === 1) && stillOff.every((d) => d > 0.97 && d < 0.999) && joined.length > 0 && joined.every((j) => j[0] && j[1] > 0.97 && j[1] < 0.999), JSON.stringify({ tOut, stillOff, joined }));
+    ok('taken out: screws turn the other way on the way out', !leave.spin || mid.spin.every((x) => x < 0), JSON.stringify(mid.spin));
+    const rows = partsList(plan, b), outRow = rows.filter((r) => r.out), plainRows = partsList(plain, b).map((r) => r.key).join();
+    ok('taken out: the parts list of the step has a line of its own for them, and the other lines are as before', outRow.length === 1 && !outRow[0].sub && outRow[0].units.slice().sort().join() === ui.slice().sort().join() && rows.filter((r) => !r.out).map((r) => r.key).join() === plainRows && partsList(plan, a).every((r) => !r.out), JSON.stringify(rows.map((r) => [r.key, r.out])));
+    const count = (pl, ch) => chapterNeeds(pl, ch).rows.map((r) => r.key + ':' + r.units.length).sort().join();
+    ok('taken out: what a chapter needs, and the list of all parts, count them once, where they go in', count(plan, null) === count(plain, null) && count(plan, s.src.chapter) === count(plain, s.src.chapter) && chapterNeeds(plan, null).rows.every((r) => !r.out), count(plan, s.src.chapter));
+    // said, not guessed: taken out before they are in, listed again after they are out, "out" that is not true
+    const early = structuredClone(sample), again = structuredClone(doc), odd = structuredClone(sample), told = (pl, re) => pl.problems.filter((x) => re.test(x.text)).map((x) => x.level).join();
+    early.steps[0].parts = [...(early.steps[0].parts || []), leave];
+    again.steps[gone.at(-1)].parts = [...(again.steps[gone.at(-1)].parts || []), { units: ids, from: leave.from, motion: 'slide', spin: false }];
+    odd.steps[a].parts.find((p) => p.units.join() === ids.join()).out = 'yes';
+    const first = planOf(early), twice = planOf(again);
+    ok('taken out before any step puts them in: said, and they are not shown there', (a === 0 || told(first, /is taken out here, but no earlier step puts it in/) === ids.map(() => 'warning').join()) && (a === 0 || first.goneAt.every((g) => g === -1)), told(first, /taken out/));
+    ok('listed again after they were taken out: said, and they stay out', told(twice, /was taken out in step \d+: it is not shown here/) === ids.map(() => 'warning').join() && !ui.some((x) => twice.steps[gone.at(-1)].own.includes(x)), told(twice, /taken out/));
+    ok('"out" that is not true: said, and the parts come in as usual', told(planOf(odd), /"out" is true for parts that are taken out/) === 'warning' && planOf(odd).goneAt.every((g) => g === -1), told(planOf(odd), /"out"/));
+    // in one step they come in with what they sit on and then leave: the entry that brings them is not undone by the one that takes them
+    const both = structuredClone(sample), lift = [0, 0, 50];
+    both.steps[b].parts = [{ units: ids, from: lift, motion: 'slide', spin: false }, leave];
+    const p2 = planOf(both), s2 = p2.steps[b], T2 = s2.timing, st2 = makeState(M.units.length), off2 = (k, f) => { evaluate(p2, b, T2.camEnd + ((k + f) / s2.turns) * (T2.moveEnd - T2.camEnd), st2); return ui.map((x) => [...st2.offset.slice(x * 3, x * 3 + 3)]); };
+    const riding = off2(0, 0.5), leaving = off2(1, 0.5);
+    // on the page: the row of the step says it, and so does what the video and the PDF are told
+    fs.writeFileSync(path.join(data, 'steps.out.json'), JSON.stringify(doc, null, 2) + '\n');
+    const pOut = await open('#step=' + doc.steps[b].id, undefined, {}, 'steps.out.json');
+    const shownOut = await pOut.evaluate((id) => ({ rows: [...document.querySelectorAll('#parts li')].map((li) => [li.dataset.out || '', (li.querySelector('.out') || {}).textContent || '']),
+      told: window.__player.describe(id).parts.map((x) => [x.out, x.kind, x.count]) }), doc.steps[b].id);
+    await pOut.context().close();
+    ok('taken out: the page writes "taken out" into that row only, and tells the video and the PDF so', shownOut.rows.filter((r) => r[0] === '1' && r[1] === 'taken out').length === 1 && shownOut.rows.filter((r) => r[0] || r[1]).length === 1
+      && shownOut.told.filter((x) => x[0] === true && /(^|, )taken out$/.test(x[1]) && x[2] === ids.length).length === 1 && shownOut.told.filter((x) => x[0] || /taken out/.test(x[1])).length === 1, JSON.stringify(shownOut));
+    ok('in one step: they ride in with the entry that moves them, then they leave', s2.turns === 2 && riding.every((o) => Math.abs(o[2] - 25) < 1e-3 && Math.hypot(o[0], o[1]) < 1e-6) && leaving.every((o) => Math.abs(along(o) - 0.5) < 1e-3) && told(p2, /taken out|already placed|listed twice/) === '' && partsList(p2, b).filter((r) => r.units.some((x) => ui.includes(x))).map((r) => r.out).join() === 'true', JSON.stringify({ riding, leaving: leaving.map(along), told: p2.problems.map((x) => x.text).slice(0, 3) }));
   }
   // The finished machine from the side the manual says: cover.view, a direction in CAD axes as camera.dir of a step. Without
   // one the usual side; one that is no direction is said and not used. The pictures of chapters stay as they were.

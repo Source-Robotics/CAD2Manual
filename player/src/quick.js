@@ -149,7 +149,9 @@ export class PartMenu {
   /** Open for a unit of the picture (its index), or for a row of the parts list. at: { x, y } on the page, or the row's box. */
   about({ unit = null, row = null, at }) {
     const plan = this.h.plan(), i = this.h.cur(), U = plan.units;
+    if (unit !== null && plan.goneAt[unit] >= 0) return;                     // put in only to be taken out again: its rule says where, not the page
     if (!row && unit !== null) row = partsList(plan, i).find((r) => r.units.includes(unit)) || null;
+    if (row && (row.out || row.units.some((ui) => plan.goneAt[ui] >= 0)) && !row.sub) return;
     const n = { unit, row, step: this.h.steps()[i].id, first: null, one: false, onSide: false, side: null, at };
     if (row && !row.sub) n.one = unit !== null && row.units.length > 1 && !HARDWARE.has(row.kind);
     if (row && !row.sub && unit !== null) n.side = sideOf(plan, i, row.units, unit);

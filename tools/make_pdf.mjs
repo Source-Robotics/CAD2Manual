@@ -104,7 +104,7 @@ const cacheDir = path.join(outDir, 'cache');
 const FINAL = !!o.final, COMPACT = !!o.compact;
 
 // ------------------------------------------------------------------ the steps file, the model, the plan
-const { buildPlan, evaluate, makeState, partsList, chapterNeeds, seriousFlags, optionalOf, linksOf, cableUnits, coverView } = await import(pathToFileURL(path.join(project, 'player', 'src', 'plan.js')).href);
+const { buildPlan, evaluate, makeState, partsList, chapterNeeds, outMoment, seriousFlags, optionalOf, linksOf, cableUnits, coverView } = await import(pathToFileURL(path.join(project, 'player', 'src', 'plan.js')).href);
 const { partName, kindName, toolName, subAssembly } = await import(pathToFileURL(path.join(project, 'player', 'src', 'names.js')).href);
 
 function readJson(file, what) {
@@ -239,11 +239,11 @@ const probe = makeState(units.length);
 const pictures = new Map();                           // file name -> job
 function want(job) { if (!pictures.has(job.file)) pictures.set(job.file, job); return job.file; }
 
-/** The picture of step i at "start" or "end": named by everything it depends on. */
+/** The picture of step i at "start", at "end" or at "out" (what it takes out, at the end of its way): named by everything it depends on. */
 function stepPicture(i, t, half) {
   const s = plan.steps[i];
   const key = sha([SIG, 'step', t, half ? 'half' : 'full', STEP_VIEW, s.src.camera || null, idsOf(s.home).sort(),
-    s.entries.map((e) => [idsOf(e.units), e.from, e.motion, e.spin, e.relisted, !!e.fromStart, ...(e.via.length ? [e.via] : []), ...(e.beats ? [e.beats] : [])]), s.labels.map((l) => [idsOf(l.units), l.text]), s.names.map((g) => [g.chapter, g.text])]).slice(0, 20);
+    s.entries.map((e) => [idsOf(e.units), e.from, e.motion, e.spin, e.relisted, !!e.fromStart, ...(e.via.length ? [e.via] : []), ...(e.beats ? [e.beats] : []), ...(e.out ? ['out'] : [])]), s.labels.map((l) => [idsOf(l.units), l.text]), s.names.map((g) => [g.chapter, g.text])]).slice(0, 20);
   return want({ kind: 'step', file: `${half ? 'result' : 'step'}_${key}.png`, i, t, half });
 }
 /** dir: the side it is seen from, in CAD axes, when not the player's usual one (the finished machine, when the manual says its side: cover.view). */
@@ -266,10 +266,12 @@ function describe() {
     const approved = src.status === 'approved';
     evaluate(plan, i, s.timing.camEnd, probe);
     const travels = probe.moving > 0;                          // something waits at its start offset: the "start" picture shows what to do
+    const moment = travels ? 'start' : outMoment(plan, i) !== null ? 'out' : 'end';      // nothing comes in, something is taken out: that is what to do
     const rows = partsList(plan, i).map((row, pos) => {
       const thumb = thumbPicture(i, pos, row);
       if (row.sub) return subRow(row, thumb);
       const g = shownRow(row.file, row.kind);
+      if (row.out) return { sub: false, out: true, thumb, count: row.units.length, units: row.units, file: row.file, unitKind: row.kind, name: g.name, kind: [g.kind, 'taken out'].filter(Boolean).join(', '), key: row.key };
       return { sub: false, thumb, count: row.units.length, units: row.units, file: row.file, unitKind: row.kind, name: g.name, kind: g.kind, key: row.key };
     });
     const bigPart = s.entries.some((e) => e.motion === 'slide' && e.units.some((ui) => !SMALL_KINDS.has(units[ui].kind)));
@@ -277,7 +279,7 @@ function describe() {
     return {
       i, n: i + 1, id: 's' + (i + 1), src, chapter: src.chapter, rows, action: !s.own.length,
       optional: optionalOf(plan.chapters.get(src.chapter)),      // null, or the condition of an optional chapter
-      main: nothing ? null : stepPicture(i, travels ? 'start' : 'end', false), mainT: travels ? 'start' : 'end',
+      main: nothing ? null : stepPicture(i, moment, false), mainT: moment,
       result: !COMPACT && travels && bigPart ? stepPicture(i, 'end', true) : null,     // the compact layout has no room for it
       proposed: !FINAL && !approved,
       doubts: FINAL || approved ? [] : seriousFlags(src),
@@ -294,6 +296,7 @@ function describe() {
     plan.steps.forEach((s, i) => {
       if (s.src.chapter !== id) return;
       partsList(plan, i).forEach((row, pos) => {
+        if (row.out) return;                                   // taken out again: nothing the chapter needs
         if (row.sub) { rows.push(subRow(row, thumbPicture(i, pos, row))); return; }
         const have = seen.get(row.key);
         if (have) { have.count += row.units.length; return; }
@@ -307,7 +310,7 @@ function describe() {
     return {
       id, anchor: 'c' + chapterNo(id), no: chapterNo(id), title: chapterTitle(id), steps: mine, allSteps: need.steps, first: need.first, last: need.last,
       optional: optionalOf(plan.chapters.get(id)),
-      rows, tools: need.tools, picture: end.home.length + end.own.length ? setPicture([...end.home, ...end.own], CHAPTER_VIEW, 'chapter ' + id) : null,
+      rows, tools: need.tools, picture: end.home.length + end.own.length ? setPicture([...end.home, ...end.own.filter((ui) => !end.taken.includes(ui))], CHAPTER_VIEW, 'chapter ' + id) : null,
       bench: need.units.length > 0 && (!((plan.chapters.get(id) || {}).context || []).length || broughtIn.has(id)),     // a chapter of actions builds nothing
     };
   });
@@ -316,6 +319,7 @@ function describe() {
   const need = new Map();
   let placed = 0;
   for (const st of steps) for (const row of st.rows) {
+    if (row.out) continue;                                       // taken out again: counted where it went in
     if (row.sub) {
       if (row.units.every((ui) => inPiece.has(plan.firstStep[ui]))) continue;       // built by these steps
       const k = 'sub:' + idsOf(row.units).sort().join('|');
@@ -483,7 +487,7 @@ async function capturePictures(browser, url) {
     let done = 0;
     for (const job of stepJobs) {
       const s = all[job.i];
-      const r = await page.evaluate(pageShot, [job.i, job.t === 'start' ? s.camEnd : 1, TONE_ARG, job.half]);
+      const r = await page.evaluate(pageShot, [job.i, job.t === 'start' ? s.camEnd : job.t === 'out' ? outMoment(plan, job.i) : 1, TONE_ARG, job.half]);
       check();
       if (r.visible > 0 && !(r.drawn > 0.0005)) throw new Error(`step ${s.id} at ${job.t}: ${r.visible} units are visible but the picture is empty`);
       save(job, r);
@@ -684,7 +688,7 @@ function stepHtml(s) {
   for (const n of s.notes) notes.push(`<li class="${n.kind === 'warning' ? 'warning' : 'info'}"><b>${n.kind === 'warning' ? 'Warning' : 'Note'}</b>${esc(n.text)}</li>`);
   for (const d of s.doubts) notes.push(`<li class="doubt"><b>Open doubt: ${esc(d.label)}</b>${esc(cap(d.text))}</li>`);
   // a step without parts (an action) has no parts list and nothing "in place"; with nothing on the bench it has no picture either
-  const pic = s.main ? `<div class="pic">${img(s.main, `Step ${s.n}: ${s.action ? 'what is there at this step' : s.mainT === 'start' ? 'the parts before they go in' : 'the parts in place'}`)}${s.mainT === 'end' && !s.action ? '<span class="cap">shown in place</span>' : ''}${s.proposed && COMPACT ? '<span class="mark inpic">Proposed, not checked yet</span>' : ''}</div>` : '';
+  const pic = s.main ? `<div class="pic">${img(s.main, `Step ${s.n}: ${s.action ? 'what is there at this step' : s.mainT === 'start' ? 'the parts before they go in' : s.mainT === 'out' ? 'the parts that are taken out' : 'the parts in place'}`)}${s.mainT === 'end' && !s.action ? '<span class="cap">shown in place</span>' : s.mainT === 'out' ? '<span class="cap">taken out</span>' : ''}${s.proposed && COMPACT ? '<span class="mark inpic">Proposed, not checked yet</span>' : ''}</div>` : '';
   const side = [
     s.rows.length ? `<div class="lbl">Parts</div><div class="rows">${s.rows.map((r) => rowHtml(r)).join('')}</div>` : '',
     s.tools.length ? `<div class="tools"><div class="lbl">Tools</div><div class="chips">${s.tools.map((t) => `<span>${esc(toolLabel(t))}</span>`).join('')}</div></div>` : '',

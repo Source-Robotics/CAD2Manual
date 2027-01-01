@@ -237,7 +237,22 @@ RULES: <work>/review/rules.json
                                                                      it on the bench: a "module" per motor; with "calibrate" they are
                                                                      all built first, followed by the action "Calibrate the motors"
     {"rule": "covers last"}                                          a "last" for every cover and sleeve (by their names)
+    {"rule": "temporary", "units": [unit ids or a CAD file], "on": "<part>", "out": "<title of a step>",
+     "from": [x, y, z], "in": "<title of a step>", "away": 40, "spin": true, "name": "..."}
+                                                                     parts that are put in and taken out again later: screws
+                                                                     that hold a board only until its cover goes on, a transport
+                                                                     lock, a jig. See TEMPORARY PARTS
   A "step" rule that names a CAD file with several instances ("part": "<file>") reaches every step that places one of them.
+
+TEMPORARY PARTS ("temporary" rules). They are no part of the finished machine, so the plan is made without them: they are
+  no obstacle, hold nothing and are not checked (set_aside_temporary). When the steps are written they are put in
+  (put_in_temporary): an entry of their own at the end of the step where they go in, which is the step that places "on", the
+  part they sit on, or the step titled "in"; their ids in every entry that moves "on" until they come out; and an entry
+  marked "out": true at the end of the step titled "out". "from" is the side they come from and leave to (CAD axes), "away"
+  how far out, in mm (else their length that way plus 12); "spin" turns them like screws (else: when they are fasteners);
+  "name" is what the parts list calls them (else the size read from a screw's file name, or the file name). The texts of
+  the two steps are the owner's, in their "step" or "action" rules. The steps file read back is compared without them, so
+  an edit by hand of these entries is not kept: change the rule.
 
 MODULES, ACTIONS, PARTS THAT GO ON LAST, OPTIONAL CHAPTERS (the owner's way of building, all from rules.json):
   - "module": a sub-assembly the owner defines. Its units are built in a chapter of their own on an empty bench, starting
@@ -504,6 +519,110 @@ def load_glb(path):
     return meshes, nodes
 
 
+def temporary_names(rule):
+    """The parts a "temporary" rule names: "units" (a list, or one name), each a unit id or a CAD file name."""
+    us = rule.get("units") if "units" in rule else rule.get("part")
+    us = [us] if isinstance(us, str) else us
+    return [x.strip() for x in us if isinstance(x, str) and x.strip()] if isinstance(us, list) else []
+
+
+def units_called(units, ref):
+    """The ids of `units` (id -> unit) that `ref` names: one id, or every instance of a CAD file."""
+    if ref in units:
+        return [ref]
+    low = ref.lower()
+    return sorted(u for u, x in units.items() if x["file"].lower() == low or clean_name(x["file"]).lower() in (low, clean_name(ref).lower()))
+
+
+def set_aside_temporary(parts, review_dir):
+    """Parts that are put in at one step and taken out again at a later one ("temporary" rules of rules.json) are no part of
+    the finished machine: the plan is made without them, and put_in_temporary() writes them into the steps at the end.
+    They move from the model to parts["temporary"] (unit id -> unit)."""
+    parts["temporary"] = {}
+    doc, err = read_json(os.path.join(review_dir, "rules.json"))
+    rules = doc.get("rules") if not err and isinstance(doc, dict) else None
+    if not isinstance(rules, list):
+        return parts
+    by_id = {u["id"]: u for u in parts["units"]}
+    for r in rules:
+        if isinstance(r, dict) and r.get("rule") == "temporary":
+            for ref in temporary_names(r):
+                for u in units_called(by_id, ref):
+                    parts["temporary"][u] = by_id[u]
+    gone = parts["temporary"]
+    if gone and len(gone) < len(parts["units"]):
+        parts["units"] = [u for u in parts["units"] if u["id"] not in gone]
+        parts["mates"] = [m for m in parts["mates"] if not any(isinstance(m.get(k), dict) and m[k].get("unit") in gone for k in ("a", "b"))]
+        for g in parts["groups"]:
+            if isinstance(g, dict) and isinstance(g.get("members"), list):
+                g["members"] = [x for x in g["members"] if x not in gone]
+    else:
+        parts["temporary"] = {}
+    return parts
+
+
+def without_temporary(doc, temporary):
+    """A steps file as it was before put_in_temporary(): the planner compares and measures it without these parts. Entries
+    marked "out" go whatever they list, so that a rule that was taken away leaves nothing behind. Changes `doc`."""
+    for s in doc.get("steps", []) if isinstance(doc, dict) else []:
+        if not (isinstance(s, dict) and isinstance(s.get("parts"), list)):
+            continue
+        kept = []
+        for e in s["parts"]:
+            if not isinstance(e, dict) or e.get("out") is True:
+                continue
+            if isinstance(e.get("units"), list) and any(u in temporary for u in e["units"]):
+                e = dict(e, units=[u for u in e["units"] if u not in temporary])
+                if not e["units"]:
+                    continue
+            kept.append(e)
+        s["parts"] = kept
+    return doc
+
+
+def put_in_temporary(rules, steps, names, temporary):
+    """The parts of the "temporary" rules, written into the finished steps (see TEMPORARY PARTS at the top). `steps` are the
+    ones that go into the file; the entries that change are copies."""
+    title = lambda x: " ".join(str(x or "").lower().split())
+    for it in rules.of("temporary"):
+        t = it["temp"]
+        moves = lambda s: any(t["on"] in (e.get("units") or ()) for e in s.get("parts") or [])
+        outs = [k for k, s in enumerate(steps) if title(s.get("title")) == title(t["out"])]
+        ins = [k for k, s in enumerate(steps) if title(s.get("title")) == title(t["in"])] if t["in"] else [k for k, s in enumerate(steps) if moves(s)][:1]
+        count = lambda found: "no step has" if not found else "%d steps have" % len(found)
+        if len(outs) != 1:
+            Rules.mark(it, False, "%s the title %r, which \"out\" names: the step in which they are taken out" % (count(outs), t["out"]))
+        elif len(ins) != 1:
+            Rules.mark(it, False, "%s the title %r, which \"in\" names" % (count(ins), t["in"]) if t["in"] else "no step places %s, the part they sit on" % t["on"])
+        elif ins[0] >= outs[0]:
+            Rules.mark(it, False, "they would be taken out in step %d (%s) before they go in in step %d (%s)" % (
+                outs[0] + 1, steps[outs[0]].get("title"), ins[0] + 1, steps[ins[0]].get("title")))
+        else:
+            a, b = ins[0], outs[0]
+            d = np.array(t["from"], float)
+            d /= np.linalg.norm(d)
+            boxes = [np.array(temporary[u]["box"], float) for u in t["units"] if isinstance(temporary[u].get("box"), list)]
+            away = t["away"] or (max(float(np.abs(d) @ (bx[1] - bx[0])) for bx in boxes) if boxes else 28.0) + 12.0
+            entry = {"units": list(t["units"]), "from": [round(float(x) * away, 2) + 0.0 for x in d], "motion": "slide", "spin": bool(t["spin"])}
+            for s in steps[a:b + 1]:
+                s["parts"] = copy.deepcopy(s.get("parts") or [])
+            steps[a]["parts"].append(dict(entry))
+            for s in steps[a + 1:b + 1]:
+                for e in s["parts"]:
+                    if t["on"] in (e.get("units") or ()) and not e.get("out"):
+                        e["units"] = list(e["units"]) + [u for u in t["units"] if u not in e["units"]]
+            steps[b]["parts"].append(dict(entry, out=True))
+            Rules.mark(it, True, "in in step %d (%s), out in step %d (%s)" % (a + 1, steps[a].get("title"), b + 1, steps[b].get("title")))
+        for u in t["units"]:                                # what the parts list calls them, also when the rule could not be followed
+            x = temporary[u]
+            if x["file"] in names:
+                continue
+            m = re.match(r"^M(\d+(?:[._]\d+)?)[ _x]+(\d+(?:\.\d+)?) ?mm", clean_name(x["file"]), flags=re.I)
+            screw = x.get("kind") == "fastener"
+            names[x["file"]] = {"name": t["name"] or ("M%s\u00d7%s" % (m.group(1).replace("_", "."), m.group(2)) if screw and m else cap(clean_name(x["file"]).replace("_", " "))),
+                                "kind": "screw" if screw else ""}
+
+
 def load_parts(work):
     """model/parts.json of a work folder. What a model from another source may leave out is filled in here: a unit without a
     chapter, or a list of chapters that does not name them all (a file without folders), is one chapter named after the file."""
@@ -516,7 +635,7 @@ def load_parts(work):
         raise Refused("%s cannot be read (%s). Make the model again (build_model.py %s)" % (parts_path, err or "it holds no list of units", work))
     if not parts["units"]:
         raise Refused("the model in %s has no parts, so there is nothing to plan. Look at what build_model.py printed" % os.path.join(work, "model"))
-    return fill_parts(parts)
+    return set_aside_temporary(fill_parts(parts), os.path.join(work, "review"))
 
 
 def fill_parts(parts):
@@ -1499,7 +1618,7 @@ BELT_WHEN = TOPICS["belt"]
 INSERT_WHERE = TOPICS["inserts"]
 RULE_KINDS = ("before", "name", "chapter order", "screw", "build", "pre-assembly", "accept", "overlap meant", "step", "chapter",
               "belt", "inserts", "tools", "screw heads", "thread as drawn", "thread as named", "no lesson", "sides",
-              "module", "action", "last", "optional", "start", "motors", "covers last", "cable", "cover")
+              "module", "action", "last", "optional", "start", "motors", "covers last", "cable", "cover", "temporary")
 # Rules that do not say how the thing is built: with only these in rules.json the general questions of a first plan are still open.
 NOT_THE_ORDER = ("name", "screw", "screw heads", "thread as drawn", "thread as named", "tools", "step", "sides", "overlap meant", "accept", "cable", "cover")
 BACKWARDS = re.compile(r"^\W*(no\W+)?((in )?the )?(other way (a)?round|reversed?|reversed? order|backwards|opposite( order)?|from the other end)\W*$", re.I)
@@ -1881,6 +2000,7 @@ class Rules:
         self.groups = list(parts["groups"])
         self.chapters = list(parts["chapters"])
         self.cad = cad_of(parts)
+        self.temporary = dict(parts.get("temporary") or {})      # unit id -> unit: set aside, see set_aside_temporary
         self.work = None             # the work folder (the owner's pictures are looked up in it)
 
     def add(self, rule, source, qid=None):
@@ -1929,6 +2049,36 @@ class Rules:
                 return None, "\"look_at\" names %r, and the model has no such part" % x
             out += [u for u in found if u not in out]
         return out, None
+
+    def temporary_of(self, r):
+        """What a "temporary" rule says -> (its record, what is wrong or None)."""
+        names = temporary_names(r)
+        units = [u for ref in names for u in units_called(self.temporary, ref)]
+        lost = [ref for ref in names if not units_called(self.temporary, ref)]
+        on = self.units_of(r.get("on"))
+        text = lambda f: isinstance(r.get(f), str) and bool(r[f].strip())
+        if not names or lost:
+            return None, ("a temporary rule needs \"units\": the parts that are put in and taken out again, by unit id or CAD file name"
+                          if not names else "the model has no unit and no part file called %r" % lost[0])
+        if len(on) != 1:
+            return None, ("\"on\" names the part they sit on and travel with: one part of the model%s" % (
+                "; %r is %d parts, name one by its unit id" % (r.get("on"), len(on)) if on else ""))
+        if not text("out") or ("in" in r and not text("in")):
+            return None, "\"out\" is the title of the step in which they are taken out%s" % (", \"in\" the title of the step in which they go in" if "in" in r else "")
+        if not is_direction(r.get("from")):
+            return None, "\"from\" is the side they come from and leave to: a direction [x, y, z] in CAD axes"
+        away = r.get("away")
+        if away is not None and not (isinstance(away, (int, float)) and not isinstance(away, bool) and math.isfinite(away) and away > 0):
+            return None, "\"away\" is how far out they start and end, in mm"
+        if "spin" in r and not isinstance(r["spin"], bool):
+            return None, "\"spin\" is true or false"
+        if "name" in r and not text("name"):
+            return None, "\"name\" is what the parts list calls them"
+        units = list(dict.fromkeys(units))
+        return {"units": units, "on": on[0], "out": r["out"].strip(), "in": r["in"].strip() if "in" in r else None,
+                "from": [float(v) for v in r["from"]], "away": float(away) if away is not None else None,
+                "spin": r["spin"] if "spin" in r else all(self.temporary[u].get("kind") == "fastener" for u in units),
+                "name": r["name"].strip() if "name" in r else None}, None
 
     def units_of(self, ref):
         if not isinstance(ref, str) or not ref:
@@ -2185,6 +2335,8 @@ class Rules:
                     it["error"] = NOTE_RULE
                 if not it["error"] and not ("links" in r or "tips" in r or "view" in r or "note" in r):
                     it["error"] = "a cover rule needs \"links\", \"tips\", \"view\" or \"note\": what the first page of the manual shows"
+            elif k == "temporary":
+                it["temp"], it["error"] = self.temporary_of(r)
             elif k == "last":
                 ref = r.get("part") or r.get("unit")
                 it["units"] = self.units_of(ref)
@@ -8541,6 +8693,9 @@ def run(args):
                           "    or with --baseline none to go on without it: then only approved steps, fields marked \"edited\" and confirmed notes are kept.\n"
                           "    (--fresh plans from nothing and keeps none of it.)" % (
                               steps_path, planned_path, " readable (%s)" % err if err else ""))
+    for doc in (old, baseline):                 # as they were before the temporary parts were written in
+        if doc is not None:
+            without_temporary(doc, parts["temporary"])
     lost = []
     if old is not None and old.get("taken_out"):
         taken_out_as_planned(old, baseline)
@@ -8637,10 +8792,10 @@ def run(args):
     for it in rules.items:
         if it["error"]:
             it["state"], it["note"] = "not applied", it["error"]
-        elif it["state"] is None:
+        elif it["state"] is None and it["rule"]["rule"] != "temporary":      # those are settled when the steps are written, see put_in_temporary
             it["state"], it["note"] = "not applied", NOTHING_MATCHED.get(it["rule"]["rule"], "nothing in the plan matched this rule")
     for it in rules.items:
-        if it["state"] != "applied":
+        if it["state"] not in ("applied", None):
             say("RULE NOT APPLIED (%s): %s: %s" % (it["source"], json.dumps(it["rule"], ensure_ascii=False), it["note"]))
     for it, k, words in unheard:
         s = steps[k]
@@ -8710,6 +8865,10 @@ def run(args):
         word = "bearing" if kind == "washer" and "bearing" in label.lower() else kind_word.get(kind, kind)
         names[file_name] = {"name": cap(label), "kind": "" if word and word.split()[-1] in label.lower() else word}
     clean = [{k: v for k, v in s.items() if not k.startswith("_")} for s in steps]
+    put_in_temporary(rules, clean, names, parts["temporary"])
+    for it in rules.of("temporary"):
+        if it["state"] != "applied":
+            say("RULE NOT APPLIED (%s): %s: %s" % (it["source"], json.dumps(it["rule"], ensure_ascii=False), it["note"]))
     # a chapter all of whose parts went into modules or optional chapters has nothing to show; one the owner changed by hand stays
     used = {s["chapter"] for s in steps} | {c["id"] for c in chapters if c.get("pinned") or c.get("edited")}
     if any(c["id"] not in used for c in chapters):
@@ -8804,7 +8963,7 @@ def as_it_stands(args):
     p = Planner(geo, parts, cache, rules)
     say("model read: %d units, %d steps to measure" % (len(geo.units), len(doc["steps"])))
 
-    chapters, steps = copy.deepcopy(doc["chapters"]), copy.deepcopy(doc["steps"])
+    chapters, steps = copy.deepcopy(doc["chapters"]), without_temporary({"steps": copy.deepcopy(doc["steps"])}, parts["temporary"])["steps"]
     for s in steps:
         for f in ("flags", "notes", "parts"):
             s.setdefault(f, [])

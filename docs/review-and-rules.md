@@ -196,6 +196,7 @@ Your own sub-assemblies and steps without parts, explained [below](#modules-acti
 | `{ "rule": "module", "name": "...", "base": "...", "units": [...] }` | a sub-assembly you define: built on the bench, mounted in one step |
 | `{ "rule": "motors", "calibrate": true }` | a module for every motor that carries its own driver board; with `calibrate` they are all built first and calibrated in one step |
 | `{ "rule": "action", "title": "...", "text": "...", "after": "<part>" }` | a step without parts |
+| `{ "rule": "temporary", "units": [...], "on": "<part>", "out": "<title of a step>", "from": [0, 0, 1] }` | parts that are put in and taken out again later |
 | `{ "rule": "optional", "units": [...], "after": "<chapter>", "title": "...", "condition": "..." }` | a chapter that only some people build |
 | `{ "rule": "chapter", "units": [...], "after": "<chapter>", "title": "..." }` | a chapter of its own that everybody builds |
 
@@ -288,6 +289,36 @@ An optional chapter can take the place of such a chapter: a tool where a cover p
 
 While the optional chapter is built, the parts of the other chapter are not in the picture and not in the way. The picture
 of the finished machine, on the first page and in the list of manuals, shows what everybody builds.
+
+### Parts that are taken out again
+
+Some parts are in the machine only for a while: screws that hold a board until its cover goes on, a transport lock, a
+jig. They are no part of the finished machine, but the reader has to put them in and take them out. Suppose the table
+plate came with two transport screws:
+
+```json
+{ "rule": "action", "after": "Bearing block", "title": "Take out the transport screws",
+  "text": "Take the two transport screws out of the table plate. Keep them for the next move." },
+{ "rule": "temporary", "units": ["Transport screw-1", "Transport screw-2"], "on": "Table plate",
+  "out": "Take out the transport screws", "from": [0, 0, 1] }
+```
+
+- `units`: the parts, by unit id or by the name of their CAD file. If the CAD does not draw them, add them first (see
+  [Correct the model](#correct-the-model)).
+- `on`: the part they sit on. They go in at the end of the step that places it, and they move with it wherever a later
+  step carries it. `"in": "<title of a step>"` names another step for going in.
+- `out`: the title of the step in which they come out. That step is yours: an `action`, or a `step` rule with a title.
+- `from`: the side they come from and leave to, in CAD axes. `"away": 40` says how far out they start and end, in mm;
+  without it, their length plus 12 mm.
+- `"spin": true` turns them like screws on the way; fasteners turn by themselves. `"name"` is what the parts list calls
+  them.
+
+The planner makes its plan without these parts: they are no obstacle, they hold nothing, and their way in is not
+measured. In the picture they go in, stay while the build goes on, and leave. The step that takes them out lists them
+as `taken out`, and the printed manual shows it with the parts pulled out, each joined to its place by a line. The list
+of all parts counts them; the picture of the finished machine is without them. What the two steps say is your text. On
+the review page their rows open no menu: where they go in and come out is set by the rule, and a change by hand to
+these entries is not kept when the plan is made again.
 
 ### Cables
 
