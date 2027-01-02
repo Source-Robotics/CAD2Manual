@@ -8,6 +8,7 @@ round table on a hub, a controller board on four standoffs, and the screws. It w
 |---|---|
 | `make_example.py` | draws the turntable and writes `turntable.step`. No CAD program is needed |
 | `turntable_rules.json` | the rules that turn the first plan into a finished manual |
+| `turntable.de.json` | the texts of the finished manual in German |
 
 Make the manual, in PowerShell and in the folder of the repository:
 
@@ -26,3 +27,9 @@ Copy-Item examples\turntable_rules.json work\turntable\review\rules.json
 
 What each rule changes, and why, is in
 [Review and rules](../docs/review-and-rules.md#the-turntable-finished-with-rules).
+
+For the manual in German as well, see [Languages](../docs/languages.md#try-it):
+
+```powershell
+node tools\translate.mjs --data work\turntable --lang de --import examples\turntable.de.json --add
+```

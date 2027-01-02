@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -316,6 +317,40 @@ def other_answers(home, base):
     check(rules[4]["after"] == "Loop-1" and rules[0]["file"] == "Angle", "with --same: %s" % rules[4])
 
 
+def under_the_name(home, base):
+    """What stands in steps.json and in a cable rule under the name of a part that has another name now."""
+    work = put(home, "tt", base)
+    link = lambda x: [{"url": "https://parts.example/" + x, "text": x}]            # noqa: E731
+    doc = load(work, "steps.json")
+    doc["sources"] = {"ISO 4762 M4x10": link("ten"), "ISO 4762 M4x12": link("twelve"), "Washer DIN 125 M4": link("washer"), "Rubber foot": link("foot"),
+                      "Motor bracket": link("bracket"), "Angle": link("angle"), "Motor cable, 20 cm": link("cable"), "ISO 7380 M3x5": link("five")}
+    step_with(doc, "ISO 4762 M4x12-1").update(status="approved", closeup={"units": ids("ISO 4762 M4x12", 1)})
+    write(doc, work, "steps.json")
+    rules = load(work, "review", "rules.json")
+    rules["rules"].append({"rule": "cable", "id": "motor-power", "name": "Motor cable, 20 cm", "on": "Motor unit-1/Motor bracket-1", "points": [[0, 0, 60], [0, 0, 90]]})
+    rules["rules"][6]["cables"] = ["motor-power"]
+    write(rules, work, "review", "rules.json")
+    was = sums(work)
+    new = draw(os.path.join(home, "v2.step"), names={"ISO 4762 M4x12": "ISO 4762 M4x14", "Motor bracket": "Angle"}, shapes={"ISO 4762 M4x12": lambda s: mk.socket_screw(4, 14)},
+               without={("Washer DIN 125 M4", n) for n in range(1, 9)} | {("ISO 7380 M3x5", 1)}, more=lambda cad, top: cad.put(top, cad.part("ISO 7380 M3x6", mk.button_screw(3, 6)), mk.at(-55, -27, 15.6)))
+    t = run(work, new, "--update", "--yes")
+    _, doc, _ = holds_together(work)
+    check(list(doc["sources"]) == ["ISO 4762 M4x10", "ISO 4762 M4x14", "Rubber foot", "Angle", "Motor cable, 20 cm", "ISO 7380 M3x5", "ISO 7380 M3x6"], "the links stand under %s" % list(doc["sources"]))
+    check(doc["sources"]["ISO 4762 M4x14"] == link("twelve") and doc["sources"]["Angle"] == link("angle"), "the links: %s" % doc["sources"])
+    look = t.partition("LOOK AT THESE")[2]
+    check("where to get \"ISO 4762 M4x12\": it is \"ISO 4762 M4x14\" now, and the links went along: do they lead to the new part?" in look, "nobody is asked to look at the link:\n%s" % t[-3000:])
+    check("where to get \"ISO 7380 M3x5\": some of them are \"ISO 7380 M3x6\" now, which got the same links: do they lead to the new part?" in look, "three of the four screws have their old name:\n%s" % look)
+    check("where to get \"ISO 4762 M4x10\"" not in t and "where to get \"Rubber foot\"" not in t, "it speaks of links that stayed:\n%s" % look)
+    check("its text says M4\u00d712, but its screws are M4\u00d714: correct the words, or set the step back to proposed and plan again" in look, "the words of the approved step name the old screw:\n%s" % look)
+    aside = {x["what"]: x for x in load(work, "review", "put_aside.json")["items"]}
+    check("does not have the part" in aside["where to get \"Washer DIN 125 M4\""]["why"] and "links of its own" in aside["where to get \"Motor bracket\""]["why"], "put aside: %s" % list(aside))
+    check(aside["where to get \"Motor bracket\""]["entry"] == {"sources": {"Motor bracket": link("bracket")}}, "the links themselves are not kept")
+    check(step_with(doc, "ISO 4762 M4x14-1")["closeup"] == {"units": ["ISO 4762 M4x14-1"]}, "the close-up: %s" % step_with(doc, "ISO 4762 M4x14-1"))
+    check(load(work, "review", "rules.json")["rules"][-1]["on"] == "Motor unit-1/Angle-1" and doc["cables"][0]["on"] == "Motor unit-1/Angle-1", "the cable starts at a part that is not there")
+    run(work, "--back")
+    check(sums(work) == was, "--back does not bring the links back")
+
+
 def nothing_new(home, base):
     """The same file again, and the same assembly written again."""
     work = put(home, "tt", base)
@@ -351,12 +386,13 @@ def turned(home, base):
 
 
 def photos_and_paint(home, base):
-    """The owner's own pictures, the chosen view of a step and a painted part, over a new CAD that lies on its side."""
+    """The owner's own pictures, the chosen view and close-up of a step and a painted part, over a new CAD that lies on its side."""
     work = put(home, "tt", base)
     os.makedirs(os.path.join(work, "pictures"))
     with open(os.path.join(work, "pictures", "joint.jpg"), "wb") as f:
         f.write(b"\xff\xd8\xff a photo")
     rules, fixes = load(work, "review", "rules.json"), load(work, "review", "model_fixes.json")
+    rules["rules"].append({"rule": "step", "part": "Turntable head-1/Spindle-1", "closeup": {"units": ["Turntable head-1/Spindle-1"]}, "turn": "Lay it on its side.", "why": "x"})
     rules["rules"].append({"rule": "step", "part": "Controller board-1", "warning": "Mind the pins.", "pictures": [{"file": "pictures/joint.jpg", "text": "The joint"}], "view": [0, 1, 0], "why": "x"})
     fixes["fixes"] += [{"fix": "colour", "unit": "Turntable head-1/Spindle-1", "colour": "#ff8000", "why": "it is printed in orange"},
                        {"fix": "colour", "units": ["Base plate-1"], "colour": {"like": "Turntable head-1/Spindle-1"}, "why": "as orange"}]
@@ -373,6 +409,8 @@ def photos_and_paint(home, base):
     with open(os.path.join(work, "pictures", "joint.jpg"), "rb") as f:
         check(f.read() == b"\xff\xd8\xff a photo", "the photo is another one")
     check(np.allclose(load(work, "review", "rules.json")["rules"][-1]["view"], [0, 0, 1], atol=1e-6) and np.allclose(s["camera"]["dir"], [0, 0, 1], atol=1e-3), "the view: %s" % s["camera"])
+    near, s = {"units": ["Turntable head-1/Axle-1"]}, step_with(doc, "Turntable head-1/Axle-1")
+    check(load(work, "review", "rules.json")["rules"][-2]["closeup"] == near and (s.get("closeup"), s.get("turn")) == (near, "Lay it on its side."), "the close-up of the renamed part: %s" % s)
     now = load(work, "review", "model_fixes.json")["fixes"][-2:]
     check(now[0]["unit"] == "Turntable head-1/Axle-1" and now[1]["colour"] == {"like": "Turntable head-1/Axle-1"}, "the painted parts: %s\n%s" % (now, t[-2500:]))
     with open(os.path.join(work, "model", "model.glb"), "rb") as f:
@@ -381,6 +419,37 @@ def photos_and_paint(home, base):
         check(np.allclose(m.colour({"like": u}, "t"), [1.0, 0.2159, 0.0, 1.0], atol=1e-3), "%s is not orange" % u)
     run(work, "--back")
     check(sums(work) == was, "--back")
+
+
+def translations(home, base):
+    """A manual with a translation: it stays as it is, and the update says how many texts have none now."""
+    work, tool = put(home, "tt", base), os.path.join(helpers.TOOLS, "translate.mjs")
+    node = shutil.which("node")
+    if node:                                                    # every text gets a translation, so that what is missing later came with the update
+        r = subprocess.run([node, tool, "--data", work, "--lang", "de", "--export", os.path.join(home, "all.json")], capture_output=True, text=True, encoding="utf-8")
+        check(r.returncode == 0, "the texts: %s" % r.stderr)
+        texts = [x["text"] for x in load(home, "all.json")["texts"]]
+    else:
+        texts = ["Base plate"]
+    write({"language": "de", "checked": True, "texts": {t: "auf Deutsch: " + t for t in texts}}, work, "lang", "de.json")
+    doc = load(work, "steps.json")
+    write(dict(doc, languages=["de"]), work, "steps.json")
+    was = sums(work)
+    broken = os.path.join(work, "lang", "fr.json")
+    with open(broken, "w") as f:
+        f.write("{ ")
+    t = run(work, draw(os.path.join(home, "v2.step"), names={"Spindle": "Axle"}), "--update")
+    now = load(work, "steps.json")
+    check(sums(work)["lang/de.json"] == was["lang/de.json"] and now["languages"] == ["de"], "the translation: %s" % now.get("languages"))
+    m = re.search(r"German: (\d+) of (\d+) texts have no translation now, .*translate\.mjs --data .* --lang de --export", t)
+    check(m and 0 < int(m.group(1)) < int(m.group(2)) if node else "were not compared" in t, "what the update says: %s" % t[-800:])
+    check(not node or "French was not compared with the texts as they are now: " in t, "a table that cannot be read: %s" % t[-800:])
+    os.remove(broken)
+    t = run(work, "--back")
+    check(sums(work) == was, "--back")
+    check(not node or "no translation" not in t and "not compared" not in t, "the way back says that something is missing: %s" % t)
+    um.tell_translations(work, os.path.join(home, "no-such-node"))
+    check(any("were not compared" in x and "--data" in x for x in um.SAID), "without Node nothing is said")
 
 
 def paint_by_a_lost_part(home, base):
@@ -742,7 +811,7 @@ def existing(home, data):
     check(sums(work) == was, "--back does not bring every byte back")
 
 
-CASES = [many_changes, two_in_a_row, other_answers, nothing_new, turned, photos_and_paint, paint_by_a_lost_part, corrections, worked_in, failures, cut_short, no_past]
+CASES = [many_changes, two_in_a_row, other_answers, under_the_name, nothing_new, turned, photos_and_paint, translations, paint_by_a_lost_part, corrections, worked_in, failures, cut_short, no_past]
 
 
 def main():

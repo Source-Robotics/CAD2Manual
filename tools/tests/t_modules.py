@@ -5,6 +5,7 @@ usage (from the project folder):
     python tools/tests/t_modules.py [--planner <plan_steps.py>] [--scratch <folder>] [--keep] [--jobs 4] [--list] [case-name-prefix ...]
 Uses the helpers of t_other.py. Nothing but the scratch folder is written (a new one under .cache/tests, removed at the end).
 exit code 0: no case failed. 1: at least one failed."""
+import json
 import os
 import sys
 
@@ -107,6 +108,34 @@ def nested_wrong():
         p = planned("nested-wrong-%d" % k, *model, rules=rules)
         state, note = rule(p, name=name)
         need(state == "not applied" and word in note, "%d: %s, %r" % (k, state, note))
+
+
+@case
+def nested_in_place():
+    """A part of a held module that is fitted in place: its module, and the one that holds that, leave the bench build of their
+    sub-assembly with nothing. The planner stopped there with an error."""
+    parts, meshes = slide()
+    of = [u["id"] for u in parts["units"] if u["id"] not in ("base-1", "M3_12mm-1", "M3_12mm-2")]
+    for u in parts["units"]:
+        u.update(chapter="Head" if u["id"] in of else "Base", group="Head-1" if u["id"] in of else None)
+    parts.update(chapters=["Base", "Head"], groups=[{"id": "Head-1", "file": "Head", "folder": None, "chapter": "Head", "members": of, "contents": None}])
+    p = planned("nested-in-place", parts, meshes, rules=[{"rule": "build", "unit": "cap", "where": "in place"}, SLIDER, SLIDER2, RAIL])
+    need([d["choice"] for d in p.report["bench_decisions"] if d["group"] == "Head-1"] == ["in place"], p.report["bench_decisions"])
+    need(moves(p, LEFT) and moves(p, RIGHT) and moves(p, LEFT | RIGHT | {"rail-1"}), p.titles())
+    p = planned("nested-in-place", rules=[{"rule": "build", "unit": "cap", "where": "in place"}, {"rule": "build", "group": "Head-1", "where": "bench"}, SLIDER, SLIDER2, RAIL])
+    need(rule(p, group="Head-1")[0] == "not applied" and "nothing of it is left" in rule(p, group="Head-1")[1], rule(p, group="Head-1"))
+
+
+@case
+def what_drives_a_motor():
+    """A file called "stepper" is taken for a motor. When the manual calls it a driver, the word under the name follows."""
+    for shown, word in (("Cap driver", "circuit board"), ("Cap motor", ""), ("Cap", "motor")):
+        parts, meshes = slide()
+        for u in parts["units"]:
+            if u["file"] == "cap":
+                u["kind"] = "motor"
+        p = planned("drives-a-motor", parts, meshes, rules=[{"rule": "name", "file": "cap", "name": shown}])
+        need(p.doc["names"]["cap"] == {"name": shown, "kind": word}, p.doc["names"]["cap"])
 
 
 @case
@@ -392,6 +421,26 @@ def links():
 
 
 @case
+def turned_and_enlarged():
+    """What a rule says about turning the assembly over and about the close-up goes to the step as it is, false too; parts may be named."""
+    glue = {"rule": "action", "title": "Glue it", "text": "Glue it.", "after": "M3_12mm-1"}
+    screws = {"rule": "step", "units": ["M3_12mm-1", "M3_12mm-2"]}
+    plain = planned("turned", *slide(), rules=[SLIDER, SLIDER2, RAIL, glue])
+    at = lambda p: (p.steps[p.titles().index("Glue it")], p.steps[p.at("M3_12mm-1")])
+    for a, b, want in (({"turn": " Lay it on its side. ", "closeup": False}, {"turn": False, "closeup": True}, [{"turn": "Lay it on its side.", "closeup": False}, {"turn": False, "closeup": True}]),
+                       ({"turn": False}, {"closeup": {"units": ["M3_12mm-2", "base-1", "M3_12mm-2"]}}, [{"turn": False}, {"closeup": {"units": ["M3_12mm-2", "base-1"]}}])):
+        p = planned("turned", rules=[SLIDER, SLIDER2, RAIL, dict(glue, **a), dict(screws, **b)])
+        need(all(r["state"] == "applied" for r in p.report["rules"]), p.report["rules"])
+        need([{k: s[k] for k in ("turn", "closeup") if k in s} for s in at(p)] == want, [{k: s.get(k) for k in ("turn", "closeup")} for s in at(p)])
+        need([{k: v for k, v in s.items() if k not in ("turn", "closeup")} for s in p.steps] == plain.steps and sum("turn" in s or "closeup" in s for s in p.steps) == 2, "it changed something else")
+    for bad, word in (({"turn": True}, "one sentence"), ({"turn": "  "}, "one sentence"), ({"turn": 3}, "one sentence"), ({"closeup": "yes"}, "true, false, or"), ({"closeup": {"units": []}}, "true, false, or"),
+                      ({"closeup": {"units": ["base-1"], "times": 4}}, "true, false, or"), ({"closeup": ["base-1"]}, "true, false, or"), ({"closeup": {"units": ["wheel"]}}, "no such part")):
+        for r in (dict(bad, rule="step", part="base-1"), dict(bad, rule="action", title="Look", text="Look.", after="base-1")):
+            error = read("turned", None, [r])[0]
+            need(word in (error or ""), (r, error))
+
+
+@case
 def name_and_logo_stay():
     """The name of the manual, its logo and its look are the owner's: planning again keeps them, and they change nothing else."""
     p = planned("named", *slide(), rules=[SLIDER, SLIDER2, RAIL])
@@ -530,6 +579,45 @@ def cables_wrong():
         a, b = read("cables-wrong", None, [r, step])
         need(word in (a or "") and "\"cables\" names 'c'" in (b or ""), (r, a, b))
     need("already" in (read("cables-wrong", None, [good, good])[1] or ""), "one id twice")
+
+
+@case
+def fields_nobody_knows():
+    """A misspelt field is named, with the nearest one there is, and the rest of its rule is followed. A remark is no mistake."""
+    need(set(ps.RULE_FIELDS) == set(ps.RULE_KINDS), "a kind of rule without its fields: %s" % (set(ps.RULE_FIELDS) ^ set(ps.RULE_KINDS)))
+    step, act = {"rule": "step", "part": "base-1", "text": "Lay it down."}, {"rule": "action", "title": "Check it", "text": "Look at it.", "after": "M3_12mm-1", "why": "x"}
+    plain = planned("fields-plain", *slide(), rules=[step, act, {"rule": "last", "part": "cap-2"}])
+    p = planned("fields-odd", *slide(), rules=[dict(step, warnings="Its edge is sharp."), dict(act, _by="me", **{"//": "later", "Look at": "base-1", "by": ""}),
+                                               {"rule": "last", "part": "cap-2", "colour": "red"}])
+    need(p.doc == plain.doc, "a field that is not read changes the plan")
+    need("RULE FIELD NOT KNOWN (rules.json #1): \"warnings\" is no field of a step rule (did you mean \"warning\"?), so it was not followed" in p.out, p.out[-2500:])
+    need("RULE FIELD NOT KNOWN (rules.json #2): \"Look at\" is no field of an action rule (did you mean \"look_at\"?)" in p.out and p.out.count("RULE FIELD NOT KNOWN") == 3, p.out[-2500:])
+    need([(r["state"], r["note"]) for r in p.report["rules"]][::2] == [("applied", "\"warnings\" is no field of a step rule (did you mean \"warning\"?)"), ("applied", "\"colour\" is no field of a last rule")], p.report["rules"])
+    need("RULE FIELD" not in plain.out and not any(r["note"] for r in plain.report["rules"]), plain.out[-2500:])
+    need(ps.odd_fields({"rule": "accept", "Why": "It is glued in."}, ("rule",), "an accept rule") == ["\"Why\" is no field of an accept rule (did you mean \"why\"?)"], "the reason of an accept rule stands in the manual")
+    # what a rule holds: there the rule is refused, as it always was, and now it says why
+    cable = {"rule": "cable", "id": "c", "name": "Cable", "on": "base-1", "points": [[0, 0, 0], [9, 0, 0]]}
+    for r, word in ((dict(cable, color="#ffffff"), "\"color\" is no field of a cable rule (did you mean \"colour\"?)"), (dict(step, links=[{"url": "https://example.com", "txt": "x"}]), "\"txt\" is no field of a link (did you mean \"text\"?)"),
+                    (dict(step, pictures=[{"files": "pictures/a.jpg"}]), "\"files\" is no field of a picture (did you mean \"file\"?)"), (dict(step, closeup={"unit": ["base-1"]}), "\"unit\" is no field of \"closeup\" (did you mean \"units\"?)"),
+                    ({"rule": "step", "units": ["slider-1", "cap-1"], "from": [0, 0, 1], "held off": {"units": ["cap-1"], "with": [0, 0, 5]}}, "\"with\" is no field of \"held off\"")):
+        got = read("fields-odd", None, [r])
+        need((got[0] or "").startswith(word), (r, got))
+    fine = [dict(cable, _note="x"), dict(step, links=[{"url": "https://example.com", "why": "x"}], closeup={"units": ["base-1"], "//": "x"})]
+    need(read("fields-odd", None, fine) == [None, None], read("fields-odd", None, fine))
+    # every rule of the guide and of the example is made of fields that are read
+    words, at, seen = json.JSONDecoder(), 0, set()
+    guide = o.helpers.guide("review-and-rules.md")
+    with open(os.path.join(o.PROJECT, "examples", "turntable_rules.json"), encoding="utf-8") as f:
+        rules = json.load(f)["rules"]
+    while (at := guide.find("{ \"rule\":", at + 1)) >= 0:
+        try:
+            rules.append(words.raw_decode(guide, at)[0])
+        except ValueError:                                      # shortened there: "units": [...]
+            pass
+    for r in rules:
+        seen.add(r["rule"])
+        need(r["rule"] == "<kind>" or not ps.odd_fields(r, ("rule", "by") + ps.RULE_FIELDS[r["rule"]], "it"), r)
+    need(len(seen) > 20, "the rules of the guide were not found: %s" % seen)
 
 
 @case

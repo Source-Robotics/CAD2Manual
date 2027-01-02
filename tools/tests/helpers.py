@@ -16,6 +16,12 @@ TOOLS = os.path.dirname(TESTS)
 PROJECT = os.path.dirname(TOOLS)
 
 
+def guide(name):
+    """A page of the guide as it is written."""
+    with open(os.path.join(PROJECT, *(["publish", "files"] if os.path.isdir(os.path.join(PROJECT, "publish")) else []), "docs", name), encoding="utf-8") as f:
+        return f.read()
+
+
 def scratch_options(ap):
     ap.add_argument("--scratch", help="use this folder and leave it there (default: a new one under .cache/tests, removed at the end)")
     ap.add_argument("--keep", action="store_true", help="leave the scratch folder there at the end")

@@ -17,15 +17,16 @@ work\turntable\
   review\             questions.json (from the planner), answers.json, rules.json, remarks.json, model_fixes.json (from you),
                       put_aside.json (what an --update could not carry over, with the reasons)
   pictures\           your own photos and drawings, when a rule shows some
+  lang\               the manual in other languages, one file for each: de.json. See Translations below
   history\            earlier versions of steps.json, and as-planned.json, the last plan as the planner wrote it
   versions\           the whole manual before each new version of the CAD (new_manual.py --update), one folder per version
   update\             the new CAD while an --update waits for your answers, which are in match.json
   update_report.json  what the last --update found and carried over
   logs\               what each stage printed
-  out\                PDF and videos, if you put them there
+  out\                the PDF, the web folder and the clips; videos and pictures, if you put them there
 ```
 
-A reader needs `steps.json`, `model\model.glb`, `model\parts.json` and `pictures\`, if there is one; see
+A reader needs `steps.json`, `model\model.glb`, `model\parts.json`, and `pictures\` and `lang\`, if they are there; see
 [Put a manual on a web site](pictures-video-pdf.md#put-a-manual-on-a-web-site).
 
 ## steps.json
@@ -71,10 +72,16 @@ page, the video, the PDF and the pictures.
 | Field | Meaning |
 |---|---|
 | `title` | only when you write it: the name of the manual. The page then opens with a cover, and the PDF and the video use the name on theirs. `--title` of a tool goes before it |
-| `logo` | only when you write it, and only with a `title`: a logo for the cover of the page, as `{ "file": "pictures/logo.svg", "text": "My company" }`. A PNG, JPG, WebP or SVG file; `text` says what it shows, for readers who cannot see it. `dark`: the same logo in a light colour with a transparent background, for the dark page; without one the logo stands on a light plate there |
+| `logo` | only when you write it, and only with a `title`: a logo for the cover of the page, as `{ "file": "pictures/logo.svg", "text": "My company" }`. A PNG, JPG, WebP or SVG file; `text` says what it shows, for readers who cannot see it. `dark`: the same logo in a light colour with a transparent background, for the dark page; without one the logo stands on a light plate there. The video shows the logo too, always on a light ground and also without a `title` |
 | `look` | only when you write it, or press "Use this look for every reader" in the review: what the manual looks like for a reader who has chosen nothing, for example `{ "theme": "dark", "buttons": "#37c6a5" }` |
+| `address` | only when you write it: where the manual is on the web, such as `"https://example.com/manuals/turntable/"`. The PDF and the video print it and lead to the steps there |
+| `report` | only when you write it: where a reader tells of a problem, as a link under every step: `{ "url": "https://github.com/me/turntable/issues/new", "text": "Report a problem", "chat": { "url": "https://...", "text": "Ask in the chat" } }`. A new issue on GitHub gets the title and a text with the step filled in, also when the address goes on with `?labels=manual`; for another page write `{title}` and `{body}` where they belong in the address. The chat opens with the same text copied, ready to paste. Either of `url` and `chat` is enough, and both `text` may be left out |
+| `changes` | only when you write it: what was changed after the manual was published, as `[{ "date": "2027-01-31", "text": "The motor goes in before the belt.", "steps": ["base-040"] }]`. The newest date is the date of the manual: it stands on the cover with the list. Somebody who has read the manual before sees on the cover and at the steps named here what is new. `steps` (ids) may be left out |
+| `sources` | only when you write it: where a part comes from, by its CAD file name (`file` in `parts.json`), a cable by its name: `{ "M4x12": [{ "url": "https://...", "text": "Parts list: screws" }] }`. The links stand in every parts list and on the card of a part that was clicked |
+| `language` | only when you write it: the code of the language the texts of this file are written in, such as `"de"`. English (`en`) when it is not there |
+| `languages` | the [translations](languages.md) that readers can choose, as a list of codes: `["de", "fr"]`. `tools\translate.mjs --add` writes it. Each needs its file in `lang\` |
 
-The planner knows none of the three. It keeps them when you plan again, except with `--fresh`.
+The planner knows none of these. It keeps them when you plan again, except with `--fresh`.
 
 `look` can have:
 
@@ -118,6 +125,8 @@ Two more come from your rules:
 | `notes` | `kind` is `info`, `note` or `warning`; `source` says who wrote it |
 | `pictures` | only when there are some: your own photos, each with `file` (`pictures/<name>.jpg`, from the folder of `steps.json`) and `text` |
 | `links` | only when there are some: web pages for this step, each with `url` (starts with `https://` or `http://`) and `text`, what opens. Without a `text` the address is shown |
+| `closeup` | only when you said something about the [close-up](review-and-rules.md#the-close-up-and-turning-the-assembly-over): `false`, `true` or `{ "units": [ids] }`. Parts that are not in the picture of the step are not shown |
+| `turn` | only when you said something about turning the assembly over: `false`, or your own sentence |
 | `status` | `proposed` or `approved` |
 | `flags` | doubts. Those that start with `BLOCKED:`, `CANNOT REACH:`, `CLOSED IN:` or `NOT HELD:` are serious and shown to readers until the step is approved |
 | `why` | why the planner put the step here |
@@ -125,6 +134,43 @@ Two more come from your rules:
 
 While a step plays, a part is shown at its place when an earlier step of the same chapter, or of a chapter in its `context`,
 lists it.
+
+## Translations
+
+Every text of a manual is itself the key of its translation. There are two tables for a language; [Languages](languages.md) says how they are made.
+
+`lang\de.json`, beside `steps.json`, holds the texts of the manual. `tools\translate.mjs` writes it, in the order of the manual and with one text
+in a line, and you may edit it by hand:
+
+```json
+{
+ "language": "de",
+ "checked": false,
+ "texts": {
+  "Base plate": "Grundplatte",
+  "Mount the motor unit": "Motoreinheit montieren"
+ }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `language` | the code, as in the name of the file |
+| `checked` | `true`: somebody who knows the language and the machine has read it. Else readers are told that nobody has |
+| `texts` | the text exactly as it stands in `steps.json`, and its translation. A text that is not there is shown as it is written. Those at the end that the manual no longer has are kept to help with the next change |
+
+`player\src\lang\de.json` holds the words of the page, the PDF and the video, the same for every manual. A text that counts has one form for each kind of number
+the language tells apart:
+
+```json
+{
+ "language": "de",
+ "texts": {
+  "Next": "Weiter",
+  "{n} steps": { "one": "{n} Schritt", "other": "{n} Schritte" }
+ }
+}
+```
 
 ## parts.json
 

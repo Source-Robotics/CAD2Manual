@@ -68,7 +68,7 @@ STAGES = ("extract", "model", "plan")
 USELESS = ("no solids", "names useless")             # findings of step_extract.py that make the file a poor start
 DOING = {"extract": "reading the CAD", "model": "building the model", "plan": "planning the steps"}
 # what plan_steps.py prints about the work of a person that a new plan could not keep or doubts
-YOURS = re.compile(r"^ *[\d.]+s  ((?:EDIT LOST|RULES?\b[A-Z ]*|APPROVED STEP, NEW DOUBT|ANSWER [A-Z ]+)[:(].*|RULE NOT APPLIED .*|chapter .* of the saved file .*)$", re.M)
+YOURS = re.compile(r"^ *[\d.]+s  ((?:EDIT LOST|RULES?\b[A-Z ]*|APPROVED STEP, NEW DOUBT|ANOTHER SIZE IN THE TEXT|ANSWER [A-Z ]+)[:(].*|RULE NOT APPLIED .*|chapter .* of the saved file .*)$", re.M)
 
 
 def stop(msg, code=2):
@@ -334,7 +334,8 @@ def run_stage(stage, work, doc, name=None, again="--go-on"):
 
 
 # ====================================================================== what was found, in plain words
-def summary(work, doc, planned):
+def summary(work, doc, planned, yours=()):
+    """yours: what the planner said about the work of a person, which main() prints below this."""
     parts, ex = load(work, "model", "parts.json"), load(work, "extract", "summary.json") or {}
     steps, report, questions = (load(work, "steps.json"), load(work, "plan_report.json"), load(work, "review", "questions.json")) if planned else (None, None, None)
     units = parts["units"]
@@ -381,7 +382,7 @@ def summary(work, doc, planned):
         for w in wrong:
             say("  - " + w)
     else:
-        say("Nothing looks wrong.")
+        say("Nothing looks wrong in the model. Look at what is said at the end about your steps." if yours else "Nothing looks wrong.")
     if questions:
         n = sum(1 for q in questions.get("questions", []) if q.get("state", "open") == "open")
         if n:
@@ -395,9 +396,28 @@ def name_of(u, names):
     return re.sub(r" screw$", "", label) if label and u["kind"] == "fastener" else (label or u["file"])
 
 
+def without_effect(units, doc):
+    """A sentence for each --apart that names an assembly inside another one, which is mounted in one piece."""
+    tree, pieces, out = {}, {u["id"]: u["file"] for u in units}, []
+    for row in load(doc["work"], "extract", "tree.json") or []:
+        tree[row["name"]] = dict(row, base=row.get("file") or os.path.splitext(os.path.basename(row["path"]))[0])
+
+    def around(name):
+        """The assembly of one piece that a component is in, or None."""
+        up = tree[name].get("parent")
+        while up in tree and up not in pieces:
+            up = tree[up].get("parent")
+        return pieces.get(up)
+    for name in doc["said"].get("apart") or []:
+        inside = [around(hit) for hit in cc.find_component(name, tree, "assembly", lambda row: row.get("assembly", row["path"].lower().endswith(".sldasm")))[0]]
+        if inside and all(inside):
+            out.append("--apart \"%s\" changes nothing: it is inside \"%s\", which is mounted in one piece. Say --apart \"%s\" first." % (name, inside[0], inside[0]))
+    return out
+
+
 def looks_wrong(units, parts, ex, report, doc):
     import numpy as np
-    out = []
+    out = without_effect(units, doc)
     first = [f["text"] for f in ex.get("findings", []) if f["kind"] in USELESS]
     rest = [f["text"] for f in ex.get("findings", []) if f["kind"] not in USELESS + ("hidden",)]      # hidden: counted below, for every kind of source
     out += first
@@ -522,7 +542,7 @@ def main():
         if stage == "plan":
             yours = YOURS.findall(printed)
     doc["work"] = work
-    summary(work, doc, "plan" in doc["done"])
+    summary(work, doc, "plan" in doc["done"], yours)
     if yours:
         print("\nABOUT WHAT YOU SAID AND CHANGED BEFORE")
         for x in yours:

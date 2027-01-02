@@ -1,0 +1,45 @@
+/* What a manual in another language than English needs besides manual.css, and a translation into English too (tools/make_pdf.mjs puts
+   it behind that file): the layout is measured for English words, and those of most other languages are longer. Chromium knows where to
+   divide a word of many languages, from the lang of the page; in one that it does not know, a word that is wider than its place is broken
+   where the place ends. */
+body { hyphens: auto; overflow-wrap: break-word; hyphenate-limit-chars: 8 4 5; }
+.num, .qty, .p, .n, .web a, .link a, .ruler { hyphens: manual; }
+h1, h2, .subhead b, .nm, .tl .t, .chips span, .mark, .lbl { min-width: 0; overflow-wrap: anywhere; }
+.nm, .nm small { text-wrap: balance; }      /* "1,5 mm" stays together where a name takes two lines */
+.tl .t { text-wrap: pretty; }
+.cover .kicker, .mark { hyphens: manual; }
+
+/* the cover of a translation that nobody has checked */
+.cover .translated { border: 0.3mm solid #111; border-left-width: 1.4mm; padding: 2.5mm 4mm; margin-bottom: 6mm; font-size: 10.5pt; }
+.cover .translated b { display: block; font-size: 12pt; }
+/* and the words of the original under its warnings */
+.notes .original { display: block; margin-top: 0.6mm; font-size: 7.5pt; line-height: 1.25; color: #333; }
+body.compact .notes .original { font-size: 6.5pt; }
+
+/* what stands in one line in English may take two */
+.check .use span { white-space: normal; }
+.step .mark { max-width: 52mm; white-space: normal; }
+body.compact .step .pic .mark.inpic { max-width: calc(100% - 2.4mm); }
+.page > header .ht { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.chapter .web { max-width: 34mm; }
+.chapter .open.nopic { grid-template-columns: minmax(0, 1fr); }
+.row { grid-template-columns: var(--thumb, 14mm) 10mm minmax(0, 1fr); }
+.side .row { grid-template-columns: 13mm max-content minmax(0, 1fr); }
+.row.tool { grid-template-columns: minmax(0, 1fr); }
+.step .main.nopic { grid-template-columns: minmax(0, 1fr); }
+.hwrow { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.hwgroup { grid-template-columns: repeat(var(--span), minmax(0, 1fr)); }
+.check { grid-template-columns: 30mm minmax(0, 1fr); }
+body.compact .side .rows { max-width: 100%; }
+body.compact .side .row { max-width: 100%; grid-template-columns: 8mm max-content minmax(0, auto); }
+
+/* a step whose words need more than a page (make_pdf.mjs asks for this then): they take the whole width, and its picture less room */
+.step.tight { --pic-w: 84mm; }
+.step.tight .head { grid-template-columns: max-content minmax(0, 1fr); }
+.step.tight .head .mark { grid-column: 2; justify-self: start; }
+.step.tight .text { font-size: 8.5pt; line-height: 1.25; }
+.step.tight .pic { height: auto; aspect-ratio: var(--pic-ar); }
+.step.tight .notes li { font-size: 8.5pt; line-height: 1.25; }
+body.compact .step.tight .pic { width: 55%; }
+body.compact .step.tight .text { font-size: 7pt; }
+body.compact .step.tight .notes li { font-size: 7pt; }

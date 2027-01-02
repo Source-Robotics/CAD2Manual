@@ -1,11 +1,12 @@
 // A helper for somebody who builds with both hands: the screen stays on. It is a setting and off until the reader turns it on.
+import { say } from './lang.js';
 
 /** Why the screen cannot be kept on here, as a sentence; '' when it can. Browsers do it only for a page from https or from this computer. */
 export function whyNotAwake() {
-  if (!window.isSecureContext) return 'It works only when the manual is opened from an https address. Until then, set a longer screen time on your device.';
-  if (!('wakeLock' in navigator)) return 'This browser cannot do it.';
+  if (!window.isSecureContext) return say('It works only when the manual is opened from an https address. Until then, set a longer screen time on your device.');
+  if (!('wakeLock' in navigator)) return say('This browser cannot do it.');
   const rules = document.permissionsPolicy || document.featurePolicy, name = 'screen-wake-lock';
-  if (rules && rules.features && rules.features().includes(name) && !rules.allowsFeature(name)) return 'The web site around this page does not allow it.';
+  if (rules && rules.features && rules.features().includes(name) && !rules.allowsFeature(name)) return say('The web site around this page does not allow it.');
   return '';
 }
 

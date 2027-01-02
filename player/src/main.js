@@ -8,6 +8,9 @@
 //   ?review=1&auto=0         the same without saving by itself and without following the file
 //   ?capture=1               for tools/capture.mjs: no chrome, no animation loop; window.__player.seek(i, t)
 //   ?capture=1&ui=1          the same but with the normal page around the picture
+//   ?lang=de                 in this language, when the manual has it; also with capture=1 and embed=1 (languages.js)
+//   ?embed=1#step=<id>       only that step, for a frame in another web page (embed.js); &theme=dark or light sets its look
+//   ?capture=1&pictures=line line drawings: black on white, what is new in a step light grey (gfx.js, LINE_ART)
 //   ?ss=2                    supersampling per axis (default 2, or 1.5 on high-density screens)
 //
 // Everything on screen is a pure function of (step index, time in 0..1): update() below evaluates the
@@ -17,33 +20,44 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { Pipeline } from './gfx.js';
+import { LINE_ART, Pipeline } from './gfx.js';
 import { loadModel, fetchJson, addCables, growCable, drawCable } from './model.js';
-import { buildPlan, evaluate, makeState, fitBoxes, partsList, ease, seriousFlags, manualState, chapterNeeds, readingWords, optionalOf, linksOf, alongWay, drawnAlong, coverView, coverNote } from './plan.js';
+import { buildPlan, evaluate, makeState, fitBoxes, partsList, ease, seriousFlags, manualState, chapterNeeds, readingWords, optionalOf, linksOf, alongWay, drawnAlong, coverView, coverNote, closeupOf, turnOf, upOf } from './plan.js';
 import { fitView, blendViews, applyView, setClip, viewOf, withCamera } from './view.js';
 import { Questions } from './questions.js';
 import { partName, kindName, toolName, subAssembly, stringifySteps, writerFor } from './names.js';
 import { START, OF_A_MANUAL, NUMBER, apart, cleanLook, colourWord, lookOf, settled } from './look.js';
 import { SettingsPanel, onOwnChanged, place, readOwn, ticks, writeOwn } from './settings.js';
 import { Awake, whyNotAwake } from './bench.js';
+import { Kept, takeCopy } from './offline.js';
+import { Embed, Share } from './embed.js';
 import { applyEdit, chapterAcross, numbersOf, Refused, NOT_MEASURED } from './edit.js';
 import { dragInContents, PartMenu, Remarks } from './quick.js';
+import { aboutProblems, dateOfManual, sourcesOf } from './about.js';
+import { linkList, SourceCard } from './sources.js';
+import { News } from './news.js';
+import { Search } from './search.js';
+import { Tell } from './tell.js';
+import { inLanguage, key, languageProblems, many, nameHere, nameOf, named, say } from './lang.js';
+import { Languages, chosen, fixedTexts, sayFixed } from './languages.js';
 
 // Name and kind shown for a part: the steps file may carry a "names" table (file name -> { name, kind }) written by
 // whoever made the steps; without it both are derived from the CAD file name and the model's kind.
 function shownAs(file, kind) {
-  if (kind === 'cable') return { name: file, kind: '' };          // its name is the one the steps file gives it
+  if (kind === 'cable') return { name: named(file), kind: '' };    // its name is the one the steps file gives it. The unit keeps the one that is written there: what a reader has ticked is remembered by it
   const table = app && app.plan && app.plan.doc && app.plan.doc.names;
   const hit = table && Object.prototype.hasOwnProperty.call(table, file) ? table[file] : null;
   return {
     name: hit && typeof hit.name === 'string' && hit.name ? hit.name : partName(file),
-    kind: hit && typeof hit.kind === 'string' ? hit.kind : kindName(kind),
+    kind: hit && typeof hit.kind === 'string' ? named(hit.kind) : kindName(kind),      // "screw" is written there by the planner: the page knows that one itself
   };
 }
 
-const q = new URLSearchParams(location.search);
+const q = new URLSearchParams(location.search), OPENED = location.href;      // the address the browser took this page from: a language may be written into it later
 const CAPTURE = q.get('capture') === '1';
-const SHOW_UI = !CAPTURE || q.get('ui') === '1';
+const EMBED = q.get('embed') === '1' && !CAPTURE;      // one step in another web page: the picture, and a bar of its own
+const LINES = CAPTURE && q.get('pictures') === 'line';      // line drawings, for paper
+const SHOW_UI = !EMBED && (!CAPTURE || q.get('ui') === '1');
 const READER = document.documentElement.dataset.edition === 'reader';      // a folder for a web site (make_web.mjs): it shows its own manual and nothing else, whatever a link asks for
 const REVIEW = q.get('review') === '1' && SHOW_UI && !READER;
 const CARDS = SHOW_UI && !CAPTURE && !REVIEW;     // a reader gets an opening card per chapter; a reviewer and a capture do not
@@ -63,27 +77,34 @@ const LOCATOR_R = 0.05;         // the ring's radius, as a share of the picture'
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
+/** The look that the address of a frame asks for: a page of documentation that is dark wants a dark picture. */
+function askedLook() { const { theme } = cleanLook({ theme: q.get('theme') }); return theme ? { theme, ground: 'page' } : {}; }
+
 const app = {
-  doc: null, plan: null, model: null, pipe: null, state: null,
+  doc: null, written: null, lang: null,            // the steps file as it is shown, in the language of the reader; as it was written; which language that is (languages.js)
+  plan: null, model: null, pipe: null, state: null,
   cur: 0, t: 1, playing: false, t0: 0,
-  userCam: false, from: null, glide: null, dirty: false, views: new Map(), ghosts: new Map(), locators: new Map(), callouts: new Map(), tight: new Set(), probe: null, clipRadius: 1,
+  userCam: false, from: null, glide: null, dirty: false, views: new Map(), ghosts: new Map(), locators: new Map(), lenses: new Map(), laidOver: [], callouts: new Map(), tight: new Set(), probe: null, clipRadius: 1,
   canSave: false, baseMtime: null, thumbs: new Map(), write: stringifySteps,
-  picked: -1,                                      // the unit whose name was asked for by a click
+  picked: -1, pickedAt: [0, 0],                    // the unit whose name was asked for by a click, and where that was
   saved: null, savedText: '',                      // the document as it is on disk, as far as this page knows, and its text
   get changed() { return this.doc !== this.saved; },
   em: null, past: [], future: [], result: null,    // review mode: the model as edit.js wants it, undo and redo, what the last edit did
   menu: null, rk: null,                            // review mode: the menu of a part, the remarks
   manual: null, card: null, gone: new Set(),        // gone: addresses of pictures that could not be loaded into the 3D area
   q: null, qFile: null, qReturn: null, canSaveAnswers: false,   // review mode: the questions for the owner and the answers file
-  own: CAPTURE ? {} : readOwn(), set: START, panel: null,       // the settings: what this reader has chosen, what counts, and the panel that shows them
+  own: CAPTURE ? {} : EMBED ? askedLook() : readOwn(), set: START, panel: null,       // the settings: what this reader has chosen, what counts, and the panel that shows them
   rest: null, held: false, stopped: false, touched: 0, pressed: false, fingers: 0,      // a step has played: what comes next and when; the reader said "Pause", and did that stop a step while it played; when they last did something
   pale: null, placeAt: undefined, away: 0, colours: null,       // see applyPale, keepPlace, taken
   awake: null,                                                  // the screen stays on (bench.js)
+  tell: null, news: null, search: null, sources: null, sameTap: false,      // for readers (wireReader): tell of a problem, what changed, the search, where a part comes from
+  kept: null, share: null, embed: null,                         // the manual on this device (offline.js); handing a step on, and a step in another web page (embed.js)
 };
 const player = { ready: false, error: null };
 window.__player = player;
 
 if (!SHOW_UI) document.body.classList.add('bare');
+if (EMBED) document.documentElement.dataset.embed = '';      // index.html did it before, where it may
 const canvas = $('#gl');
 const stage = $('#stage');
 const camera = new THREE.PerspectiveCamera(FOV, 1, 0.01, 10);
@@ -93,19 +114,25 @@ let controls = null;
 
 // ------------------------------------------------------------------ path lines, arrow heads and quantity labels (drawn on top)
 const overlay = new THREE.Scene();
-const trailRoot = new THREE.Group();            // its children are in CAD mm: it carries CAD_ROOT's matrix
-trailRoot.matrixAutoUpdate = false;
-overlay.add(trailRoot);
 // A path line is a white band with accent dashes on it and an arrow head where the part goes. The band keeps the dashes
 // readable where they cross an arriving, accent-coloured part; on the light background it disappears. On a dark one it is dark.
 const lineOpts = { depthTest: false, depthWrite: false, transparent: true, alphaToCoverage: true };
-const trailHalo = new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.halo), linewidth: 5.2, opacity: 0.94 });
-const trailMat = new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.trail), linewidth: 2.6, dashed: true, dashSize: 7, gapSize: 4.5 });
+const trailHalo = new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.halo), linewidth: 5.2 });
+const dashes = () => new LineMaterial({ ...lineOpts, color: NUMBER(look.scene.trail), linewidth: 2.6, dashed: true, dashSize: 7, gapSize: 4.5 });
 const headOpts = { depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide };
-const headHaloMat = new THREE.MeshBasicMaterial({ ...headOpts, color: NUMBER(look.scene.halo), opacity: 0.94 });
+const headHaloMat = new THREE.MeshBasicMaterial({ ...headOpts, color: NUMBER(look.scene.halo) });
 const headMat = new THREE.MeshBasicMaterial({ ...headOpts, color: NUMBER(look.scene.trail) });
+const HALO = LINES ? 1 : 0.94;                      // how much the band covers: on paper all of it
 const HEAD_L = 14, HEAD_W = 5.5, HEAD_EDGE = 2.2;   // arrow head: length, half width, white edge, in screen pixels
-let trail = null;                                   // { n, line, under, head, headUnder }
+/** The path lines of one picture. Two are drawn at a time, the whole one and the close-up of the lens: each has its own, as their lengths and sizes differ. */
+const trailsIn = (scene) => {
+  const root = new THREE.Group();                   // its children are in CAD mm: it carries CAD_ROOT's matrix
+  root.matrixAutoUpdate = false;
+  scene.add(root);
+  return { root, mat: dashes(), now: null };        // now: { n, line, under, head, headUnder }
+};
+const inLens = new THREE.Scene();
+const TRAILS = trailsIn(overlay), LENS_TRAILS = trailsIn(inLens);
 const camCad = new THREE.Vector3();
 const rightCad = new THREE.Vector3();
 
@@ -118,22 +145,24 @@ function setTri(a, i, tip, d, n, back, half, ahead) {
   }
 }
 
-function updateTrails(st) {
+/** Draw the path lines of state st into `into` (see trailsIn), as cam sees them in a picture that is h screen pixels high; dist: how far off it looks. */
+function updateTrails(st, into = TRAILS, cam = camera, h = app.pipe.cssH, dist = camera.position.distanceTo(controls ? controls.target : app.model.bounds.centre)) {
   const n = st.trails.length;
+  let trail = into.now;
   if (!n || st.trailAlpha < 0.02) { if (trail) trail.group.visible = false; return; }
-  trailMat.opacity = headMat.opacity = st.trailAlpha;
-  trailHalo.opacity = headHaloMat.opacity = 0.94 * st.trailAlpha;
+  into.mat.opacity = headMat.opacity = st.trailAlpha;
+  trailHalo.opacity = headHaloMat.opacity = HALO * st.trailAlpha;
   if (!trail || trail.n !== n) {
-    if (trail) { trailRoot.remove(trail.group); trail.line.geometry.dispose(); trail.head.geometry.dispose(); trail.headUnder.geometry.dispose(); }
+    if (trail) { into.root.remove(trail.group); trail.line.geometry.dispose(); trail.head.geometry.dispose(); trail.headUnder.geometry.dispose(); }
     const geo = new LineSegmentsGeometry();
     const tri = () => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 9), 3)); return g; };
-    trail = { n, group: new THREE.Group(), under: new LineSegments2(geo, trailHalo), line: new LineSegments2(geo, trailMat), headUnder: new THREE.Mesh(tri(), headHaloMat), head: new THREE.Mesh(tri(), headMat) };
+    trail = into.now = { n, group: new THREE.Group(), under: new LineSegments2(geo, trailHalo), line: new LineSegments2(geo, into.mat), headUnder: new THREE.Mesh(tri(), headHaloMat), head: new THREE.Mesh(tri(), headMat) };
     [trail.under, trail.headUnder, trail.line, trail.head].forEach((o, k) => { o.frustumCulled = false; o.renderOrder = k + 1; trail.group.add(o); });
-    trailRoot.add(trail.group);
+    into.root.add(trail.group);
   }
   trail.group.visible = true;
-  camCad.copy(camera.position).applyMatrix4(app.model.bounds.toCad);
-  const pxAt = 2 * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) / app.pipe.cssH;    // times the distance: CAD mm per screen pixel
+  camCad.copy(cam.position).applyMatrix4(app.model.bounds.toCad);
+  const wide = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2), pxAt = wide / h;    // times the distance: CAD mm per screen pixel
   const pos = new Float32Array(n * 6);
   const head = trail.head.geometry.attributes.position, under = trail.headUnder.geometry.attributes.position;
   for (let i = 0; i < n; i++) {
@@ -158,9 +187,7 @@ function updateTrails(st) {
   trail.line.geometry.setPositions(pos);
   trail.line.computeLineDistances();
   // dash lengths are given in screen pixels: line distance is in CAD units, so scale by pixels per CAD unit at the target
-  const b = app.model.bounds;
-  const dist = camera.position.distanceTo(controls ? controls.target : b.centre);
-  trailMat.dashScale = app.pipe.cssH / (2 * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) * Math.max(dist, 1e-6)) * b.scale;
+  into.mat.dashScale = h / (wide * Math.max(dist, 1e-6)) * app.model.bounds.scale;
 }
 
 // Quantity labels: "4 ×" beside a group of identical parts that arrive together.
@@ -174,7 +201,7 @@ function labelTexture(text, name = false) {
   const key = (name ? 'n:' : 'q:') + text + (labelK === 1 ? '' : '@' + labelK);
   let t = labelTextures.get(key);
   if (t) return t;
-  const S = 3, h = LABEL_H, pad = 8;
+  const S = LINES ? 6 : 3, h = LABEL_H, pad = 8;
   const cv = document.createElement('canvas');
   const ctx = cv.getContext('2d');
   const font = `700 ${14.5 * labelK}px system-ui, "Segoe UI", Roboto, Arial, sans-serif`;
@@ -209,30 +236,30 @@ function onScreen(p) {
 
 const capR = new THREE.Vector3(), capU = new THREE.Vector3(), capF = new THREE.Vector3(), capP = new THREE.Vector3();
 
+/** The corners of the boxes of a unit's meshes at its place, in world space: x, y, z, x, y, z ... */
+function unitCorners(ui, poses = null) {
+  const pts = [], u = app.model.units[ui];
+  for (const mesh of u.meshes) {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const bb = mesh.geometry.boundingBox;
+    const chain = [];                                       // the meshes of a unit with several colours sit below its node
+    for (let o = mesh; o && o !== u.node; o = o.parent) chain.push(o);
+    mA.copy(app.model.cadRoot.matrixWorld);
+    if (poses && poses.has(ui)) mA.multiply(mB.set(...poses.get(ui)));      // "places": the group stands on the bench for this step
+    mA.multiply(u.home);
+    for (let k = chain.length - 1; k >= 0; k--) mA.multiply(chain[k].matrix);
+    for (let c = 0; c < 8; c++) { vA.set(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z).applyMatrix4(mA); pts.push(vA.x, vA.y, vA.z); }
+  }
+  return pts;
+}
+
 /**
  * Where the caption of a group of units goes (world space): under the middle of the group as the camera sees it, or above it
  * ("top"), and the frame round the group in the picture (screen pixels: left, top, right, bottom).
  * Measured on the corners of every mesh's own box at home, which is tight also for parts that sit at an angle.
  */
 function captionPoint(g) {
-  if (!g.corners) {
-    const pts = [];
-    for (const ui of g.units) {
-      const u = app.model.units[ui];
-      for (const mesh of u.meshes) {
-        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-        const bb = mesh.geometry.boundingBox;
-        const chain = [];                                   // the meshes of a unit with several colours sit below its node
-        for (let o = mesh; o && o !== u.node; o = o.parent) chain.push(o);
-        mA.copy(app.model.cadRoot.matrixWorld);
-        if (g.poses && g.poses.has(ui)) mA.multiply(mB.set(...g.poses.get(ui)));      // "places": the group stands on the bench for this step
-        mA.multiply(u.home);
-        for (let k = chain.length - 1; k >= 0; k--) mA.multiply(chain[k].matrix);
-        for (let c = 0; c < 8; c++) { vA.set(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z).applyMatrix4(mA); pts.push(vA.x, vA.y, vA.z); }
-      }
-    }
-    g.corners = pts;
-  }
+  if (!g.corners) g.corners = g.units.flatMap((ui) => unitCorners(ui, g.poses));
   camera.matrixWorld.extractBasis(capR, capU, capF);
   let r0 = Infinity, r1 = -Infinity, u0 = Infinity, u1 = -Infinity, f0 = Infinity, f1 = -Infinity;
   const box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -282,7 +309,7 @@ function calloutsOf(i) {
   }
   const said = new Map();                            // the power cable and the CAN cable that go the same way share one name
   for (const ui of s.laid) {
-    const { label, labelAt, points } = U[ui].cable;
+    const { labelAt, points } = U[ui].cable, label = named(U[ui].cable.label);
     if (!label) continue;
     const at = alongWay(points, labelAt);
     const have = said.get(label);
@@ -332,7 +359,12 @@ function updateCallouts(st, used, counts) {
   const right = W - hi >= lo || W - hi - CALL_GAP - wide > 8;
   let first = hi + CALL_GAP;                         // the column of names stands to the right of a quantity label that is in its way
   for (const o of counts) if (o.far + 6 > first && o.x < first + wide) first = o.far + 6;
-  const edge = right ? Math.max(4, Math.min(first, W - wide - 4)) : Math.min(W - 4, Math.max(lo - CALL_GAP, wide + 4));     // the side of the names that looks to the parts
+  // The side of a name that looks to the parts. Where there is no room for the longest one beside them (a phone), only that one
+  // comes closer to them: a short one in the same column would lie on the very screw that it names
+  for (const p of placed) {
+    p.edge = right ? Math.max(4, Math.min(first, W - p.w - 4)) : Math.min(W - 4, Math.max(lo - CALL_GAP, p.w + 4));
+    p.x0 = right ? p.edge : p.edge - p.w;
+  }
   placed.sort((p, q) => p.y - q.y || p.x - q.x);
   const step = LABEL_H + 5;
   let last = -Infinity;
@@ -346,8 +378,7 @@ function updateCallouts(st, used, counts) {
   // or below it with the names after it: both stay readable.
   let floor = -Infinity;
   for (const p of placed) {
-    const x0 = right ? edge : edge - p.w, x1 = x0 + p.w;
-    const hit = (y) => counts.find((o) => x0 < o.x + o.w + 2 && o.x < x1 + 2 && Math.abs(y - o.y) < LABEL_H + 1);
+    const hit = (y) => counts.find((o) => p.x0 < o.x + o.w + 2 && o.x < p.x0 + p.w + 2 && Math.abs(y - o.y) < LABEL_H + 1);
     let y = Math.max(p.ly - shift, floor), o = hit(y);
     if (o) {
       const up = o.y - LABEL_H - 2;
@@ -358,7 +389,7 @@ function updateCallouts(st, used, counts) {
     floor = y + step;
   }
   for (const p of placed) {
-    callBoxes.push([right ? edge : edge - p.w, p.ly - LABEL_H / 2, right ? edge + p.w : edge, p.ly + LABEL_H / 2]);
+    callBoxes.push([p.x0, p.ly - LABEL_H / 2, p.x0 + p.w, p.ly + LABEL_H / 2]);
     const alpha = st.trailAlpha * (p.c.cable ? Math.min(1, Math.max(0, (st.grow[p.c.unit] - U[p.c.unit].cable.labelAt) / 0.15 + 1)) : 1);      // the name of a cable comes when the cable is there
     vA.copy(p.from).project(camera);
     const z = vA.z;
@@ -366,7 +397,7 @@ function updateCallouts(st, used, counts) {
     const sp = labelSprite(used++);
     if (sp.material.map !== p.tex) { sp.material.map = p.tex; sp.material.needsUpdate = true; }
     sp.material.opacity = alpha;
-    sp.position.copy(spot(edge, p.ly));
+    sp.position.copy(spot(p.edge, p.ly));
     sp.scale.set(sy * p.w / LABEL_H, sy, 1);
     sp.center.set(right ? 0 : 1, 0.5);
     sp.visible = alpha > 0.02;
@@ -382,7 +413,7 @@ function updateCallouts(st, used, counts) {
   }
   callLines.line.geometry.setPositions(pts);
   callLine.opacity = st.trailAlpha;
-  callHalo.opacity = 0.9 * st.trailAlpha;
+  callHalo.opacity = (LINES ? 1 : 0.9) * st.trailAlpha;
   callRoot.visible = true;
   return used;
 }
@@ -516,13 +547,13 @@ function ringTexture(radius) {
   const step = Math.round(Math.log(Math.max(4, radius)) / Math.log(1.06));     // one picture serves radii within 6 %
   let t = ringMaps.get(step);
   if (t) return t;
-  const px = 3;                                                                  // texture pixels per screen pixel: sharp when supersampled
+  const px = LINES ? 6 : 3;                                                      // texture pixels per screen pixel: sharp when supersampled
   const size = Math.min(2048, Math.round(px * Math.pow(1.06, step) / RING_AT));
   const cv = document.createElement('canvas');
   cv.width = cv.height = size;
   const ctx = cv.getContext('2d');
   const arc = (w, style) => { ctx.beginPath(); ctx.arc(size / 2, size / 2, RING_AT * size, 0, 2 * Math.PI); ctx.lineWidth = w * RING_AT * size / Math.pow(1.06, step); ctx.strokeStyle = style; ctx.stroke(); };
-  arc(RING_BAND, look.scene.halo + 'f0');
+  arc(RING_BAND, look.scene.halo + (LINES ? '' : 'f0'));
   arc(RING_LINE, look.scene.trail);
   t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -530,11 +561,11 @@ function ringTexture(radius) {
   return t;
 }
 
-/** The middle of a ring's parts as they are in state st, in CAD mm. */
+/** The middle of a ring's parts as they are in state st, in CAD mm. What has been taken out is gone: the ring marks the place it left. */
 function ringCentre(ring, st, out) {
   const U = app.model.units;
   out.set(0, 0, 0);
-  for (const ui of ring.units) { const c = U[ui].centre; out.x += c[0] + st.offset[ui * 3]; out.y += c[1] + st.offset[ui * 3 + 1]; out.z += c[2] + st.offset[ui * 3 + 2]; }
+  for (const ui of ring.units) { const c = U[ui].centre, on = st.visible[ui]; out.x += c[0] + on * st.offset[ui * 3]; out.y += c[1] + on * st.offset[ui * 3 + 1]; out.z += c[2] + on * st.offset[ui * 3 + 2]; }
   return out.multiplyScalar(1 / ring.units.length);
 }
 
@@ -570,10 +601,17 @@ function locatorOf(i) {
   for (let k = 0; k < alone.length; k++) if (own[alone[k]]) n++;
   L.share = n / (W * H);
   if (!n || L.share >= LOCATOR_BELOW) return L;
+  const rings = ringsRound(solid.filter((ui) => st.visible[ui]), probeCam);
+  if (rings.length <= 4) L.rings = rings;   // more: scattered all over the picture, rings would only add noise
+  return L;
+}
+
+/** Rings round these units at their places, as cam sees them: [{ r, units }]. Those that would touch are one. */
+function ringsRound(list, cam) {
   const R0 = 2 * LOCATOR_R;                           // in the picture's own measure: its height is 2
-  const rings = solid.filter((ui) => st.visible[ui]).map((ui) => {
-    vA.fromArray(units[ui].centre).applyMatrix4(b.toWorld).project(probeCam);
-    const p = { ui, x: vA.x * probeCam.aspect, y: vA.y };
+  const rings = list.map((ui) => {
+    vA.fromArray(app.model.units[ui].centre).applyMatrix4(app.model.bounds.toWorld).project(cam);
+    const p = { ui, x: vA.x * cam.aspect, y: vA.y };
     return { x: p.x, y: p.y, r: R0, pts: [p] };
   });
   for (let merged = true; merged;) {
@@ -588,8 +626,7 @@ function locatorOf(i) {
       merged = true;
     }
   }
-  if (rings.length <= 4) L.rings = rings.map((r) => ({ r: r.r / 2, units: r.pts.map((p) => p.ui) }));   // more: scattered all over the picture, rings would only add noise
-  return L;
+  return rings.map((r) => ({ r: r.r / 2, units: r.pts.map((p) => p.ui) }));
 }
 
 function updateLocators(st, rings) {
@@ -617,10 +654,256 @@ function updateLocators(st, rings) {
   for (let k = used; k < ringSprites.length; k++) ringSprites[k].visible = false;
 }
 
+// ------------------------------------------------------------------ the lens: a close-up of small parts, in a corner of the picture
+// A ring says where a small part goes, but not what it goes into. The lens shows that place enlarged, with the same movement: a second
+// camera at the same spot that looks through a narrower angle, drawn by the same pipeline (gfx.js). It stands still for the whole step,
+// in the corner with the most room, and is left out where it would cover the parts, their way in, a label or a ring.
+const LENS_BELOW = 0.005;                            // arriving parts that cover less than this share of the picture get a close-up
+const LENS_R = [0.25, 180];                          // the largest one: its radius as a share of the smaller side of the picture, and in screen pixels
+const LENS_SIZES = [1, 0.9, 0.8, 0.7, 0.6];          // then smaller ones
+const LENS_TIMES = [2.5, 8];                         // how much larger it shows things: parts that stand too far apart for the first are not shown all, but one of them
+const LENS_LEAST = [2, 1.5];                         // less than this is no close-up: as the page decides, as the author wants it
+const LENS_HOLDS = 0.16;                             // rings this near to each other go into one lens (half the height of the picture is 1)
+const LENS_EDGE = 12, LENS_CLEAR = 8;                // screen pixels: to the edge of the picture, to what it must not cover
+const LENS_HIDDEN = [0.5, 0.1];                      // a place is hidden when more than this of the part is covered there, and less than this comes out when it is pulled a little: in squares of its width
+const LENS_OVER = [0.1, 3];                          // what counts against a place where the lens covers the model: that it does, and how much of the lens it is. Rather a smaller one beside it
+const lensCam = new THREE.PerspectiveCamera(FOV, 1, 0.01, 10);
+
+/** What may not be covered in step i, as the step plays: lists of boxes [left, top, right, bottom] and lines [x, y, x, y], in screen pixels. Borrows the scene and the camera, which has to stand at the step's view. */
+function keepClear(i, rings) {
+  const s = app.plan.steps[i], b = app.model.bounds, U = app.model.units, boxes = [], lines = [], was = app.t;
+  const own = s.own.map((ui) => ({ ui, pts: unitCorners(ui, s.poses ? s.poses.of : null) })), n = Math.min(64, 16 * s.turns);
+  const off = new THREE.Vector3(), W = app.pipe.cssW, H = app.pipe.cssH;
+  for (let k = 0; k <= n; k++) {
+    app.t = k === n ? 1 : s.timing.camEnd + k / n * (s.timing.moveEnd - s.timing.camEnd);
+    const st = evaluate(app.plan, i, app.t, app.probe);
+    for (const { ui, pts } of own) {
+      if (!st.visible[ui]) continue;
+      off.set(st.offset[ui * 3], st.offset[ui * 3 + 1], st.offset[ui * 3 + 2]).applyMatrix3(b.rot).multiplyScalar(b.scale);
+      if (U[ui].cable) {                             // along its way: the box round a long cable would be most of the picture
+        const way = U[ui].cable.points.map((q) => onScreen(vB.fromArray(q).applyMatrix4(b.toWorld).add(off)));
+        way.slice(1).forEach((q, j) => lines.push([...way[j], ...q]));
+        continue;
+      }
+      const box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let j = 0; j < pts.length; j += 3) { const p = onScreen(vB.set(pts[j], pts[j + 1], pts[j + 2]).add(off)); box[0] = Math.min(box[0], p[0]); box[1] = Math.min(box[1], p[1]); box[2] = Math.max(box[2], p[0]); box[3] = Math.max(box[3], p[1]); }
+      boxes.push(box);
+    }
+    for (const q of st.trails) lines.push([...onScreen(vB.set(q[0], q[1], q[2]).applyMatrix4(b.toWorld)), ...onScreen(vB.set(q[3], q[4], q[5]).applyMatrix4(b.toWorld))]);
+    updateLabels(st, rings);
+    for (const sp of labelSprites) if (sp.visible) { const l = labelBox(sp); boxes.push([l.x - l.w / 2, l.y - LABEL_H / 2, l.x + l.w / 2, l.y + LABEL_H / 2]); }
+    if (callLines && callRoot.visible) { const a = callLines.line.geometry.attributes, p = a.instanceStart, e = a.instanceEnd; for (let j = 0; j < p.count; j++) lines.push([...onScreen(vB.fromBufferAttribute(p, j)), ...onScreen(vB.fromBufferAttribute(e, j))]); }
+    for (const r of rings) { const [x, y] = onScreen(ringCentre(r, st, vB).applyMatrix4(b.toWorld)), R = r.r * H + RING_BAND / 2; boxes.push([x - R, y - R, x + R, y + R]); }
+  }
+  app.t = was;
+  boxes.push(...app.laidOver);
+  if (SHOW_UI) {                                     // the buttons of the page over the picture, and its hint while it is there
+    boxes.push([0, 0, W, 50]);
+    const hint = $('#hint');
+    if (!hint.hidden) boxes.push([hint.offsetLeft - hint.offsetWidth / 2, hint.offsetTop, hint.offsetLeft + hint.offsetWidth / 2, H]);
+  }
+  return { boxes, lines };
+}
+
+/** How much of a circle the model of step i takes, all its parts seated: a function of its middle and radius. Borrows the scene. Drawing and reading the picture is most of the work of placing a lens, so it is done once, and small. */
+function modelUnder(i) {
+  const W = app.pipe.cssW, H = app.pipe.cssH, gw = 96, gh = Math.max(2, Math.round(gw / Math.max(0.2, camera.aspect)));
+  applyUnits(evaluate(app.plan, i, 1, app.probe));
+  const ids = app.pipe.idImage(app.model.scene, camera, gw, gh), cell = W / gw;
+  return (x, y, r) => { let n = 0, all = 0; for (let j = 0; j < gh; j++) for (let k = 0; k < gw; k++) if (Math.hypot((k + 0.5) / gw * W - x, (1 - (j + 0.5) / gh) * H - y) < r + cell) { all++; n += ids[j * gw + k] ? 1 : 0; } return n / Math.max(1, all); };
+}
+
+/** How far a point is from a box, and from a line from a to b. */
+const fromBox = (x, y, b) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]));
+function fromLine(x, y, [ax, ay, bx, by]) {
+  const dx = bx - ax, dy = by - ay, k = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - k * dx, y - ay - k * dy);
+}
+/** A circle round points [x, y] that is small enough: in the middle of their box. */
+function roundThem(pts) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+  return { x, y, r: Math.max(0, ...pts.map((p) => Math.hypot(p[0] - x, p[1] - y))) };
+}
+
+/** Put the scene of step i as it is at the time t, without what is shown as glass. */
+function withoutGlass(i, t) {
+  const { a, b, k } = ghostAt(i, t);
+  applyUnits(evaluate(app.plan, i, t, app.probe));
+  for (const ui of (k < 0.5 ? a : b).set) app.model.units[ui].node.visible = false;
+}
+
+/** The units that are seen in step i at the time t: the ones behind something else are not, unless that is shown as glass, nor one of which only the rim looks out while others of its kind stand free. Borrows the scene; the camera stands at the step's view. */
+function seenAt(i, t) {
+  const W = 288, H = Math.max(2, Math.round(W / Math.max(0.2, camera.aspect)));
+  withoutGlass(i, t);
+  const seen = new Map(), most = new Map(), file = (ui) => app.model.units[ui].file;      // pixels of a unit, and of the one that is seen best of its file
+  for (const id of app.pipe.idImage(app.model.scene, camera, W, H)) if (id) seen.set(id - 1, (seen.get(id - 1) || 0) + 1);
+  for (const [ui, n] of seen) most.set(file(ui), Math.max(n, most.get(file(ui)) || 0));
+  return new Set([...seen.keys()].filter((ui) => seen.get(ui) >= 0.3 * most.get(file(ui))));
+}
+
+/**
+ * Is the place of a part in step i hidden behind something, although the part is seen on its way there? Its path would end where nothing is to be
+ * seen. A screw in its hole is covered as well, by the rim of the hole, but pulled a little towards the eye it comes out; one that is behind
+ * another part does not. Looked at closely, all parts in, from where the camera stands: at the step's view. Borrows the scene.
+ */
+function placeHidden(i, ui) {
+  const U = app.model.units, { node } = U[ui], b = app.model.bounds, s = app.plan.steps[i], N = 64, pts = unitCorners(ui, s.poses ? s.poses.of : null);
+  withoutGlass(i, 1);
+  if (!node.visible) return false;                   // it is taken out
+  const corner = (k) => new THREE.Vector3().fromArray(pts, 3 * k), corners = Array.from({ length: pts.length / 3 }, (_, k) => corner(k));
+  const middle = corners.reduce((sum, p) => sum.add(p), new THREE.Vector3()).multiplyScalar(1 / corners.length), r = Math.max(...corners.map((p) => p.distanceTo(middle)));
+  const width = [1, 2, 4].map((k) => { const side = corner(k).sub(corners[0]).normalize(), at = corners.map((p) => p.dot(side)); return Math.max(...at) - Math.min(...at); }).sort((x, y) => x - y)[1];      // neither its length nor how flat it is
+  lensCam.position.copy(camera.position);
+  lensCam.up.setFromMatrixColumn(camera.matrixWorld, 1);
+  lensCam.lookAt(middle);
+  lensCam.fov = 2 * THREE.MathUtils.radToDeg(Math.asin(Math.min(0.9, 1.1 * r / middle.distanceTo(camera.position))));
+  setClip(lensCam, b.centre, app.clipRadius);
+  const area = () => app.pipe.idImage(app.model.scene, lensCam, N, N).reduce((n, id) => n + (id === ui + 1 ? 1 : 0), 0) * (2.2 * r / N / width) ** 2;
+  const seen = area(), was = node.matrix.clone(), by = camera.position.clone().sub(middle).setLength(1.25 * width / b.scale).applyMatrix3(b.rotInv);
+  node.matrix.premultiply(mB.makeTranslation(by.x, by.y, by.z)); node.matrixWorldNeedsUpdate = true;
+  const pulled = area();
+  node.matrix.copy(was); node.matrixWorldNeedsUpdate = true;
+  for (const u of U) u.node.visible = u.index === ui;
+  return area() - seen > LENS_HIDDEN[0] && pulled - seen < LENS_HIDDEN[1];
+}
+
+/**
+ * The lens of step i: { shows (units), x, y, r (its middle and radius in screen pixels), times (how much larger it shows things), reach,
+ * look (the camera), rings (where the thin line may start), ring (one more ring to draw, or null) }, or null. It shows all ringed parts
+ * where one lens can hold them, else those of the ring with the most parts, else one of these; of those that are as good, rather one that is still seen when it is in: the picture stays like that.
+ * None for a part whose place is hidden: an equal one is shown instead. "closeup" of the step has the last word, also where no part has a ring:
+ * what is shown gets one then. Borrows the scene and the camera.
+ */
+function lensOf(i) {
+  if (app.lenses.has(i)) return app.lenses.get(i);
+  app.lenses.set(i, null);
+  const said = closeupOf(app.plan, i), { rings, share } = locatorOf(i), U = app.model.units;
+  if (said === false || !(said || rings.length || share < LENS_BELOW)) return null;
+  if (!app.probe) app.probe = makeState(U.length);
+  applyView(camera, stepView(i), app.model.bounds.centre, app.clipRadius);
+  const near = (list) => list.reduce((best, ui) => { const d = vA.fromArray(U[ui].centre).applyMatrix4(app.model.bounds.toWorld).distanceTo(camera.position); return d < best.d ? { ui, d } : best; }, { ui: -1, d: Infinity }).ui;
+  const middle = (ui) => onScreen(vB.fromArray(U[ui].centre).applyMatrix4(app.model.bounds.toWorld));
+  let stays = null;                                   // the units that are seen when all are in
+  const places = [];                                  // what it might show, the best first; lists of units that are as good as each other stand together
+  if (Array.isArray(said)) places.push([said]);
+  else {
+    const arrive = app.plan.steps[i].own.filter((ui) => !U[ui].cable), seen = seenAt(i, app.plan.steps[i].timing.camEnd);
+    stays = seenAt(i, 1);
+    const come = (rings.length ? rings : ringsRound(arrive, camera)).map((r) => (arrive.some((ui) => seen.has(ui)) ? r.units.filter((ui) => seen.has(ui)) : r.units)), hidden = new Set(come.flat().filter((ui) => placeHidden(i, ui)));
+    if (said && come.flat().every((ui) => hidden.has(ui))) hidden.clear();      // the author wants one all the same
+    const open = (list) => list.filter((ui) => !hidden.has(ui)), all = come.filter((list) => open(list).length);
+    if (!all.length) return null;
+    const size = Math.max(...all.map((list) => open(list).length)), every = all.flat(), full = all.filter((list) => open(list).length === size);
+    if (all.length > 1 && !hidden.size && roundThem(every.map(middle)).r < LENS_HOLDS * app.pipe.cssH / 2) places.push([every]);
+    places.push(full.filter((list) => open(list).length === list.length));
+    places.push(full.filter((list) => list.length > 1 && list.every((ui) => app.plan.firstStep[ui] === i)).map(open).map((list) => {      // of new parts the one that is nearest to the eye, with the washer or the nut on its axis
+      const one = near(list.some((ui) => stays.has(ui)) ? list.filter((ui) => stays.has(ui)) : list), [x, y] = middle(one), r = roundThem(pixels(unitCorners(one))).r;
+      return list.filter((ui) => { const q = middle(ui); return Math.hypot(q[0] - x, q[1] - y) < r; });
+    }));
+  }
+  let best = null, under = null;
+  const taken = (...circle) => (under = under || modelUnder(i))(...circle), lasts = (l) => (stays && l.shows.some((ui) => stays.has(ui)) ? 1 : 0);
+  for (const equal of places) {
+    const found = equal.map((shows) => lensFor(i, shows, rings, said ? LENS_LEAST[1] : LENS_LEAST[0], taken)).filter(Boolean).sort((a, b) => lasts(b) - lasts(a) || b.good - a.good)[0];
+    if (found && (!best || found.times > best.times)) best = found;
+    if (best && best.times >= LENS_TIMES[0]) break;
+  }
+  app.lenses.set(i, best);
+  return best;
+}
+
+/** Points of the world, x, y, z, x, y, z ..., in the picture: [[x, y]] in screen pixels. by: moved by this much. */
+function pixels(pts, by = null) {
+  const out = [];
+  for (let k = 0; k < pts.length; k += 3) { vB.set(pts[k], pts[k + 1], pts[k + 2]); out.push(onScreen(by ? vB.add(by) : vB)); }
+  return out;
+}
+
+/**
+ * A lens that shows these units at least `least` times as large, as lensOf gives it, or null. It holds the parts at their place, what
+ * is round it, and the parts as they wait. Where that is too much, they wait nearer in the lens than in the picture (reach, see evaluate).
+ * It goes to the corner where it covers the least of the model (taken, see modelUnder).
+ */
+function lensFor(i, shows, rings, least, taken) {
+  const s = app.plan.steps[i], b = app.model.bounds, W = app.pipe.cssW, H = app.pipe.cssH;
+  const poses = s.poses ? s.poses.of : null, home = [], ways = [], middle = new THREE.Vector3(), by = new THREE.Vector3();
+  let part = 0;
+  for (const ui of shows) {
+    const pts = unitCorners(ui, poses), at = pixels(pts), e = s.entries.find((x) => x.units.includes(ui) && x.motion === 'slide');
+    home.push(...at);
+    part = Math.max(part, roundThem(at).r);
+    for (let k = 0; k < pts.length; k += 3) middle.add(vB.set(pts[k], pts[k + 1], pts[k + 2]));
+    for (const q of e ? [e.from, ...e.via] : []) pixels(pts, by.fromArray(q).applyMatrix3(b.rot).multiplyScalar(b.scale)).forEach((to, k) => ways.push([...at[k], to[0] - at[k][0], to[1] - at[k][1]]));
+  }
+  if (!home.length) return null;
+  middle.multiplyScalar(1 / home.length);
+  const seat = roundThem(home), held = rings.filter((r) => r.units.some((ui) => shows.includes(ui)));
+  const ring = held.length ? null : { r: Math.max(LOCATOR_R, seat.r * 1.1 / H), units: shows }, all = ring ? [...rings, ring] : rings;
+  const round = Array.from({ length: 12 }, (_, k) => { const a = k / 6 * Math.PI, r = seat.r * 1.35 + 3; return [seat.x + r * Math.cos(a), seat.y + r * Math.sin(a)]; });      // what they go into is seen round them
+  const far = Math.max(0, ...ways.map((w) => Math.hypot(w[2], w[3]))), clear = Math.min(far, 2.4 * part);      // so far out they wait at least: clear of their place
+  const look = (r) => {                              // what a lens of this size shows
+    for (let times = LENS_TIMES[1]; times >= least; times -= 0.25) for (let reach = 1; reach > 0.05 && reach * far >= clear - 0.01; reach -= 0.05) {
+      const c = roundThem([...round, ...ways.map((w) => [w[0] + reach * w[2], w[1] + reach * w[3]])]);
+      if (c.r <= 0.9 * r / times) return { times, reach, at: [c.x, c.y] };
+    }
+    return null;
+  };
+  const most = Math.min(LENS_R[1], LENS_R[0] * Math.min(W, H));
+  if (!look(most)) return null;
+  const { boxes, lines } = keepClear(i, all);
+  let best = null;
+  for (const size of LENS_SIZES) {
+    const r = Math.round(size * most), shown = look(r), e = r + LENS_EDGE, top = e + (SHOW_UI ? 46 : 0);
+    if (!shown) break;                               // a smaller one would show even less
+    for (const [x, y] of [[W - e, H - e], [W - e, top], [e, H - e], [e, top]]) {
+      if (boxes.some((q) => fromBox(x, y, q) < r + LENS_CLEAR) || lines.some((q) => fromLine(x, y, q) < r + LENS_CLEAR)) continue;
+      const on = taken(x, y, r + LENS_CLEAR), good = size - (on ? LENS_OVER[0] + LENS_OVER[1] * on : 0) - 0.15 * Math.hypot(x - seat.x, y - seat.y) / Math.hypot(W, H);
+      if (!best || good > best.good) best = { good, x, y, r, ...shown };
+    }
+  }
+  if (!best) return null;
+  // the camera: where the step's own stands, turned to the place, with an angle that holds as much as the lens shows
+  const depth = vA.copy(middle).project(camera).z, target = new THREE.Vector3(best.at[0] / W * 2 - 1, 1 - best.at[1] / H * 2, depth).unproject(camera);
+  const away = target.distanceTo(camera.position), straight = vA.copy(target).sub(camera.position).dot(camera.getWorldDirection(vB));
+  const half = best.r / best.times * 2 * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) * straight / H;
+  const look3d = { position: camera.position.clone(), up: new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1), target, away, fov: 2 * THREE.MathUtils.radToDeg(Math.atan(half / away)) };
+  // the line starts at a ring of which the lens shows all parts, else at the one part it shows
+  const whole = held.filter((r) => r.units.every((ui) => shows.includes(ui)));
+  return { ...best, shows, ring, rings: ring ? [ring] : whole.length ? whole : [{ r: (1.2 * part + 3) / H, units: shows }], look: look3d };
+}
+
+/** How far the lens is there: it comes when the camera has as good as arrived, as it is laid out for the step's own view. */
+const lensShows = () => { const T = app.plan.steps[app.cur].timing; return app.glide ? 0 : ease((app.t / T.camEnd - 0.85) / 0.15); };
+
+/** What the pipeline needs to draw the lens of the step now, or null. st: the state of the whole picture, which is put back. */
+function lensNow(lens, st) {
+  const show = lens ? lensShows() : 0;
+  if (show < 0.004) return null;
+  const { look: v, x, y, r } = lens, b = app.model.bounds;
+  lensCam.fov = v.fov;
+  lensCam.position.copy(v.position);
+  lensCam.up.copy(v.up);                             // as it is up in the picture, also when that is looked at from straight above
+  lensCam.lookAt(v.target);
+  setClip(lensCam, b.centre, reachOf(app.cur));
+  if (!app.near) app.near = makeState(app.model.units.length);
+  const near = lens.reach === 1 ? st : evaluate(app.plan, app.cur, app.t, app.near, lens.reach);
+  updateTrails(near, LENS_TRAILS, lensCam, 2 * r, v.away);
+  // the thin line comes from the edge of the ring that is nearest
+  let from = null;
+  for (const ring of lens.rings) {
+    const [cx, cy] = onScreen(ringCentre(ring, st, vB).applyMatrix4(b.toWorld)), d = Math.hypot(x - cx, y - cy) || 1, R = ring.r * app.pipe.cssH + RING_LINE / 2;
+    if (!from || d - R < from.d) from = { d: d - R, at: [cx + (x - cx) / d * R, cy + (y - cy) / d * R] };
+  }
+  return { camera: lensCam, x, y, r, from: from.at, show, rim: NUMBER(look.scene.trail), band: NUMBER(look.scene.halo), overlay: inLens, set: (on) => { if (near !== st) applyUnits(on ? near : st); } };
+}
+
 // ------------------------------------------------------------------ scene state
 const mA = new THREE.Matrix4();
 const mB = new THREE.Matrix4();
-const vA = new THREE.Vector3();
+const vA = new THREE.Vector3(), vB = new THREE.Vector3();
 
 function applyUnits(st) {
   for (const u of app.model.units) {
@@ -830,10 +1113,13 @@ function setPale(u, pale) {
   u.pale = pale;
 }
 
+const stood = new THREE.Vector3();                   // where the step has put the camera last
+
 function update() {
   const { plan, state } = app;
   const ghost = ghostAt(app.cur, app.t);        // borrows the scene: must come before the step is set up
-  const rings = locatorOf(app.cur).rings;       // the same
+  const lens = app.userCam ? null : lensOf(app.cur);      // the same. Whoever turns the picture goes closer by hand: a lens that shows the step's own view would only confuse
+  const rings = [...locatorOf(app.cur).rings, ...(lens && lens.ring ? [lens.ring] : [])];
   evaluate(plan, app.cur, app.t, state);
   applyUnits(state);
   applyPale(ghost);
@@ -849,6 +1135,7 @@ function update() {
     applyView(camera, v, b.centre, reachOf(app.cur));
     syncOrbitUp();
     if (controls) controls.target.copy(v.target);
+    stood.copy(camera.position);
   } else {
     setClip(camera, b.centre, reachOf(app.cur));
   }
@@ -871,7 +1158,7 @@ function update() {
   } else if (state.fadeAlpha >= 0) {
     fade = { alpha: state.fadeAlpha, show: (on) => { for (const u of app.model.units) if (state.fading[u.index]) u.node.visible = on; } };
   }
-  app.pipe.render(app.model.scene, camera, fade, overlay);
+  app.pipe.render(app.model.scene, camera, fade, overlay, lensNow(lens, state));
 }
 
 /** The units that are drawn see-through at time t of step i. */
@@ -891,6 +1178,7 @@ function frame(now) {
   if (!app.dirty) return;
   app.dirty = false;
   update();
+  if (EMBED && !app.playing) app.embed.drawn();
 }
 
 /**
@@ -902,7 +1190,7 @@ function rest() {
   setRest(null);
   showAuto();
   if (!what || app.held || CAPTURE) return;
-  const words = Object.values(readingWords(s.src)).reduce((a, b) => a + b, 0);
+  const words = Object.values(readingWords(s.src, turnHint(app.cur))).reduce((a, b) => a + b, app.news.words());
   setRest(what, what === 'again' ? 1500 : Math.max(3000, words / 3 * 1000));
 }
 
@@ -927,10 +1215,11 @@ function setRest(what, ms = 0) {
 
 /** Is the reader doing something that a change of step would interrupt? */
 function busy(now) {
-  const open = (s) => !$(s).hidden, on = document.activeElement;
-  return document.hidden || app.pressed || app.fingers > 0 || app.asking || (app.menu && app.menu.open) || open('#photoView') || open('#qView') || (open('#drawer') && !beside()) || open('#chapterCard') ||
-    (app.rest.what === 'next' && open('#settings')) ||      // they cover the text of the step. "Again" goes on: that is how a speed or a colour is tried
-    (on && on.matches('textarea, select, input:not([type="radio"], [type="checkbox"])')) || now - app.touched < (app.userCam ? 10000 : 3000);
+  const open = (s) => !!$(s + ':not([hidden])'), on = document.activeElement;
+  return document.hidden || app.pressed || app.fingers > 0 || app.asking || (app.menu && app.menu.open) || open('#photoView') || open('#qView') || (open('#drawer') && !beside()) || open('#chapterCard') || open('#news') || open('#partFrom') ||
+    (app.share && app.share.isOpen) ||
+    (app.rest.what === 'next' && (open('#settings') || open('#pickInfo.links'))) ||      // they cover the text of the step, or would be gone with it. "Again" goes on: that is how a speed or a colour is tried
+    (on && on.matches('textarea, select, input:not([type="radio"], [type="checkbox"])')) || now - app.touched < (app.userCam || app.picked >= 0 ? 10000 : 3000);      // the name of a part that was tapped is read, too
 }
 
 function afterRest(now) {
@@ -951,9 +1240,10 @@ function showAuto() {
   const b = $('#autoBtn');
   const auto = !!whatNext() || (app.set.end === 'next' && !REVIEW && (app.playing || app.stopped));      // the last step can be paused too, but nothing comes after it
   if (!auto) { putAway(b); return; }
-  const word = app.held && !app.playing ? 'Go on' : 'Pause';
+  b.pauses = !(app.held && !app.playing);
+  const text = b.pauses ? say('Pause') : say('Go on');
   b.hidden = false;
-  if (b.textContent !== word) b.textContent = word;
+  if (b.textContent !== text) b.textContent = text;
 }
 
 /** A button goes away. When the keyboard was on it, it goes to one that stays, not to the top of the page. */
@@ -1109,12 +1399,12 @@ function chapterOptional(id) {
 /** Show or hide an "Optional" line: the mark and the condition of the chapter. */
 function setOptional(box, cond) {
   box.hidden = cond === null;
-  box.replaceChildren(...(cond === null ? [] : [el('b', null, 'Optional'), document.createTextNode(cond)]));
+  box.replaceChildren(...(cond === null ? [] : [el('b', null, say('Optional')), document.createTextNode(cond)]));
 }
 
 /** Name and second line of a parts row: a part as the steps file shows it, a mounted sub-assembly by what its chapter built. */
 function rowName(row) {
-  if (!row.sub) { const given = shownAs(row.file, row.kind); return { name: given.name, kind: given.kind, line: row.file }; }
+  if (!row.sub) { const given = shownAs(row.file, row.kind); return { name: given.name, kind: given.kind, line: row.kind === 'cable' ? given.name : row.file }; }
   return subAssembly(app.plan.chapters.get(row.chapter) || null, app.plan.chapterOrder.indexOf(row.chapter) + 1, row.units.length);
 }
 
@@ -1128,11 +1418,13 @@ function partRow(row) {
   const shown = rowName(row);
   const nm = el('span', 'nm', shown.name);
   if (shown.kind) nm.append(el('span', 'kd', shown.kind));
-  if (row.out) nm.append(el('span', 'out', 'taken out'));
+  if (row.out) nm.append(el('span', 'out', say('taken out')));
   li.title = shown.line;
   if (row.sub) li.dataset.sub = '1';
   if (row.out) li.dataset.out = '1';
   li.append(img, el('span', 'qty', (row.sub ? 1 : row.units.length) + ' \u00d7'), nm);
+  const from = CAPTURE || row.sub ? [] : sourcesOf(app.doc, row.file);
+  if (from.length) li.append(app.sources.button(shown.name, from));
   return li;
 }
 
@@ -1154,7 +1446,7 @@ function rowInfo(row, size = 168) {
   const shown = rowName(row);
   return {
     name: shown.name,
-    kind: row.out ? [shown.kind, 'taken out'].filter(Boolean).join(', ') : shown.kind,      // the video's card says it too
+    kind: row.out ? [shown.kind, say('taken out')].filter(Boolean).join(', ') : shown.kind,      // the video's card says it too
     out: row.out === true,
     line: row.sub ? shown.line : shown.name,
     count: row.sub ? 1 : row.units.length,
@@ -1171,14 +1463,15 @@ function picturesOf(src) {
     .map((p) => ({ file: p.file, text: String(p.text || ''), url: new URL(p.file.split('/').map(encodeURIComponent).join('/'), STEPS_ABS).href }));
 }
 
+const larger = (p, k) => (p.text ? say('Show larger: {text}', { text: p.text }) : say('Show larger: picture {n}', { n: k + 1 }));
 function photoItem(p, k) {
   const li = el('li');
   const b = el('button');
   b.type = 'button';
-  b.setAttribute('aria-label', 'Show larger: ' + (p.text || 'picture ' + (k + 1)));
+  b.setAttribute('aria-label', larger(p, k));
   const im = el('img');
   im.alt = p.text;
-  im.addEventListener('error', () => { li.className = 'gone'; li.textContent = 'This picture is missing: ' + p.file; });
+  im.addEventListener('error', () => { li.className = 'gone'; li.textContent = say('This picture is missing: {file}', { file: p.file }); });
   im.src = p.url;
   b.append(im);
   b.addEventListener('click', () => openPhoto(k, b));
@@ -1194,18 +1487,24 @@ function photoItem(p, k) {
 // name the step that was shown when the thing opened, and arriving there must not turn the manual back to it.
 const layers = [];                                   // what is open, in the order it was opened: { name, close }
 const below = [];                                    // for each entry of ours: the address of the entry under it
+const waiting = [];                                  // opened while a step back of ours is on its way, which would take a new entry with it: theirs is made when it has come
 let unwinding = 0, owed = 0, stale = null;           // our own steps back that are on their way; entries to take away; the address such a step arrives at
 
 function layerOpened(name, close) {
-  if (CAPTURE || layers.some((l) => l.name === name)) return;
+  if (CAPTURE || [...layers, ...waiting].some((l) => l.name === name)) return;
+  if (unwinding) { waiting.push({ name, close }); return; }
   const url = location.href;
-  try { history.pushState({ layer: name }, ''); } catch { return; }      // a page that may not write its history: the back button leaves, as before
+  try {
+    if (!history.state) history.replaceState({ deep: 0 }, '');      // the entry under it is known again by this: one without any mark is a new address (wireLayers)
+    history.pushState({ layer: name, deep: layers.length + 1 }, '');
+  } catch { return; }                                // a page that may not write its history: the back button leaves, as before
   layers.push({ name, close });
   below.push(url);
 }
 
 function layerClosed(name) {
-  const k = layers.findIndex((l) => l.name === name);
+  const k = layers.findIndex((l) => l.name === name), w = waiting.findIndex((l) => l.name === name);
+  if (w >= 0) { waiting.splice(w, 1); return; }
   if (k < 0) return;
   layers.splice(k, 1);
   if (!owed++) queueMicrotask(() => {                // two that close together go back in one step
@@ -1220,7 +1519,7 @@ function layerClosed(name) {
 
 /** The address of this page as it should be. */
 function keepAddress() {
-  if (!CAPTURE && app.address && location.href !== app.address) history.replaceState(null, '', app.address);
+  if (!CAPTURE && app.address && location.href !== app.address) history.replaceState(history.state, '', app.address);
 }
 
 /** A change of the address that only comes from stepping back over an entry of ours -> true, and the address is put right. */
@@ -1233,12 +1532,29 @@ function ownStepBack(url) {
 
 function wireLayers() {
   app.address = location.href;
+  // The page was loaded again while something lay over it, by the reader or by a phone that had put it away: now nothing does, and its
+  // entries go. The back button would lead to them first, and to the step that was shown then
+  const { deep } = history.state || {};
+  if (deep) { unwinding++; history.go(-deep); }
   window.addEventListener('popstate', () => {
-    if (unwinding) unwinding--;                      // we closed it on the page
-    else if (layers.length) { stale = below.pop(); layers.pop().close(); }      // the back button
-    else return;                                     // not ours: a step in the history, the address says where to
+    if (unwinding) { unwinding--; stale = stale || location.href; }      // we closed it on the page
+    else if (layers.length && history.state) { stale = below.pop(); layers.pop().close(); }      // the back button
+    else if (layers.length) {                        // a step that was typed into the address while something lay over the page: all of it closes, and the address counts
+      const to = location.href;
+      below.length = 0;
+      for (const l of layers.splice(0).reverse()) l.close();
+      if (location.href !== to) history.replaceState(null, '', to);      // a cover that came back has its own address
+      byAddress();
+      return;
+    } else {                                         // not ours: a step in the history, the address says where to. Entries from before and after a change of language differ in more than the step: of those the browser tells only here
+      const { deep: left } = history.state || {};
+      if (left || new URL(app.address).search !== location.search) byAddress();
+      if (left) { unwinding++; history.go(-left); }      // back from such a typed step to what lay open then: it is closed, so on to the page that was under it
+      return;
+    }
     keepAddress();
     setTimeout(() => { stale = null; }, 300);        // the change of the address that belongs to it has come by then
+    if (!unwinding) for (const l of waiting.splice(0)) layerOpened(l.name, l.close);
   });
 }
 
@@ -1249,7 +1565,7 @@ function openPhoto(k, from) {
   if (!p) return;
   app.photo = { k: list.indexOf(p), from: from || (app.photo && app.photo.from) };
   $('#pvImg').src = p.url;
-  $('#pvImg').alt = p.text || 'Picture ' + (app.photo.k + 1);
+  $('#pvImg').alt = p.text || say('Picture {n}', { n: app.photo.k + 1 });
   $('#pvText').textContent = p.text;
   $('#pvPrev').hidden = $('#pvNext').hidden = list.length < 2;
   if (!$('#photoView').hidden) return;
@@ -1267,18 +1583,25 @@ function closePhoto() {
   if (from && from.isConnected) focusQuietly(from);
 }
 
+/** Is nothing to be seen in 3D in this step: work before the first part is put down? */
+const emptyIn3D = (s) => !s.home.length && !s.own.length && !s.shown.length;
 /** A step with nothing to show in 3D gets its first picture there, instead of an empty view -> the picture, or null. */
 function stagePhoto(i, photos) {
-  const s = app.plan.steps[i], box = $('#stagePhoto'), im = box.querySelector('img');
-  const p = s.home.length || s.own.length || s.shown.length || !photos.length || app.gone.has(photos[0].url) ? null : photos[0];
+  const box = $('#stagePhoto'), im = box.querySelector('img');
+  const p = !emptyIn3D(app.plan.steps[i]) || !photos.length || app.gone.has(photos[0].url) ? null : photos[0];
   box.hidden = !p;
   if (!p) return null;
   if (im.src !== p.url) im.src = p.url;
   im.alt = p.text;
   box.querySelector('span').textContent = p.text;
-  box.setAttribute('aria-label', 'Show larger: ' + (p.text || 'picture 1'));
+  box.setAttribute('aria-label', larger(p, 0));
   return p;
 }
+
+const NOTE = { note: key('note'), info: key('info'), tip: key('tip'), warning: key('warning') }, noteName = (kind) => (Object.hasOwn(NOTE, kind) ? say(NOTE[kind]) : named(String(kind)));      // any other word is shown as it is written
+
+/** What a serious doubt says (seriousFlags): the planner writes it, in English. */
+const doubtText = (d) => { const t = named(d.text); return t.charAt(0).toUpperCase() + t.slice(1); };
 
 function showStep(i) {
   const { plan } = app;
@@ -1288,9 +1611,12 @@ function showStep(i) {
   $('#chapName').textContent = chapterTitle(src.chapter);
   $('#counter').textContent = `${i + 1} / ${n}`;
   $('#progressFill').style.width = (100 * (i + 1) / n) + '%';
-  $('#stepNoText').textContent = `Step ${i + 1} of ${n}`;
+  $('#stepNoText').textContent = say('Step {n} of {all}', { n: i + 1, all: n });
   // a step nobody has checked says so, and carries the planner's serious doubts with it, also for a reader
   $('#stepMark').hidden = approved;
+  const turn = turnHint(i);
+  $('#turn').hidden = !turn;
+  $('#turnText').textContent = turn;
   setOptional($('#stepOpt'), chapterOptional(src.chapter));   // a step of an optional chapter says so, with the condition
   $('#title').textContent = src.title || '';
   $('#text').textContent = src.text || '';
@@ -1305,7 +1631,7 @@ function showStep(i) {
   }));
   $('#doubts').replaceChildren(...(approved ? [] : seriousFlags(src)).map((d) => {
     const li = el('li');
-    li.append(el('b', null, 'Open doubt: ' + d.label), document.createTextNode(d.text.charAt(0).toUpperCase() + d.text.slice(1)));
+    li.append(el('b', null, say('Open doubt: {what}', { what: d.label })), document.createTextNode(doubtText(d)));
     return li;
   }));
 
@@ -1320,13 +1646,15 @@ function showStep(i) {
   $('#parts').replaceChildren(...partsList(plan, i).map((row) => (REVIEW && !row.out && !row.units.some((ui) => plan.goneAt[ui] >= 0) ? menuRow : partRow)(row)));
 
   const tools = $('#tools');
+  tools.style.setProperty('--tool', JSON.stringify(say('Tool:') + ' '));      // style.css writes it in front of each
   tools.replaceChildren(...(src.tools || []).map((t) => el('span', null, toolName(t))));
 
   const notes = $('#notes');
   notes.replaceChildren();
   (src.notes || []).forEach((note, k) => {
     const li = el('li', note.kind === 'warning' ? 'warning' : 'note');
-    li.append(el('b', null, note.kind || 'note'), document.createTextNode(note.text || ''));
+    li.append(el('b', null, noteName(note.kind || 'note')), document.createTextNode(note.text || ''));
+    if (note.kind === 'warning' && app.lang.unchecked) original(li, note, ((app.written.steps[i].notes || [])[k] || {}).text);
     if (REVIEW) {
       const meta = el('span', 'meta', 'source: ' + (note.source || 'unknown'));
       const lab = el('label');
@@ -1349,47 +1677,93 @@ function showStep(i) {
   document.querySelectorAll('#toc ol button').forEach((b) => {
     if (b.dataset.id === src.id) { b.setAttribute('aria-current', 'step'); if (!$('#drawer').hidden && !tocStays) b.scrollIntoView({ block: 'nearest' }); } else b.removeAttribute('aria-current');
   });
-  canvas.setAttribute('aria-label', `3D view of step ${i + 1}: ${src.title || ''}`);
-  $('#live').textContent = `Step ${i + 1} of ${n}: ${src.title || ''}. ${src.text || ''}`;
+  canvas.setAttribute('aria-label', say('3D view of step {n}: {title}', { n: i + 1, title: src.title || '' }));
+  $('#live').textContent = heard(i);
   unpick();
+  if (app.search) {                                  // not in a frame of another web page (embed.js)
+    app.sources.close(false);
+    app.search.mark(src.id);
+    app.news.showNote(src.id);
+    if (!REVIEW && !CAPTURE) app.tell.show();
+  }
   showHint(i);
   moreBelow();
   if (!CAPTURE && src.id) {
     const hash = '#step=' + encodeURIComponent(src.id);
-    if (location.hash !== hash) history.replaceState(null, '', hash);
+    if (location.hash !== hash) history.replaceState(history.state, '', hash);
     app.address = location.href;
   }
   if (REVIEW) showReview(i);
+  if (app.share) app.share.step();
 }
 
-/** A click on a part: its name stands beside the place that was clicked, and the part is tinted until something else is done. */
+/** What a screen reader says of step i when it comes: also its warnings, which nobody may miss. The other notes wait in the text. */
+function heard(i) {
+  const src = app.plan.steps[i].src, warnings = (src.notes || []).filter((x) => x.kind === 'warning' && x.text).map((x) => say('Warning: {text}', { text: x.text }));
+  return [say('Step {n} of {all}: {title}.', { n: i + 1, all: app.plan.steps.length, title: src.title || '' }), turnHint(i), src.text, ...warnings].filter(Boolean).join(' ');
+}
+
+/** Under a warning in a translation that nobody has checked: the warning as it was written. A wrong word in one can hurt somebody. */
+function original(li, note, text) {
+  if (!text || text === note.text) return;
+  const b = el('button', 'orig', say('Original')), p = el('p', 'original', text);
+  b.type = 'button';
+  b.title = say('Show this warning as it was written');
+  b.setAttribute('aria-expanded', 'false');
+  p.lang = app.lang.own;
+  p.hidden = true;
+  b.addEventListener('click', () => { p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); moreBelow(); });
+  li.append(b, p);
+}
+
+/** What step i says about turning the assembly over, or '' (see turnOf). */
+const turnHint = (i) => turnOf(app.plan, i, upOf(app.model.parts));
+
+/** A click on a part: its name stands beside the place that was clicked, and the part is tinted until something else is done.
+ * With links to where it comes from it is a card one can use: it waits until it is closed, and the back button closes it too. */
 function pick(ui, x, y) {
   const u = app.model.units[ui], given = shownAs(u.file, u.kind), info = $('#pickInfo');
   const count = u.kind === 'fastener' || u.cable ? '' : placedIn(ui);
+  const from = CAPTURE ? [] : sourcesOf(app.doc, u.file);
   info.replaceChildren(el('strong', null, given.name), ...[given.kind, count].filter(Boolean).map((t) => el('small', null, t)));
+  info.classList.toggle('links', from.length > 0);
+  if (from.length) { const ul = el('ul'); ul.append(...linkList(from)); info.append(el('small', 'from', say('Where to get it')), ul); }
   info.hidden = false;
-  const W = stage.clientWidth, H = stage.clientHeight, w = info.offsetWidth, h = info.offsetHeight;
-  info.style.left = Math.max(8, Math.min(x + 14, W - w - 8)) + 'px';
-  info.style.top = Math.max(8, y - h - 14 < 8 ? y + 18 : y - h - 14) + 'px';
+  info.scrollTop = 0;
+  clearTimeout(partLayer);
+  if (from.length) layerOpened('part', unpick); else layerClosed('part');
+  app.pickedAt = [x, y];
+  placeInfo();
   app.picked = ui;
   app.dirty = true;
   if (!app.hinted) { app.hinted = true; remember('named', '1'); }
   $('#hint').hidden = true;
 }
 
+/** The card of a part stands beside the place that was clicked, and whole in the picture: also when a phone is turned while it is open. */
+function placeInfo() {
+  const info = $('#pickInfo'), [x, y] = app.pickedAt, W = stage.clientWidth, H = stage.clientHeight, w = info.offsetWidth, h = info.offsetHeight;
+  info.style.left = Math.max(8, Math.min(x + 14, W - w - 8)) + 'px';
+  info.style.top = Math.max(8, Math.min(y - h - 14 >= 8 ? y - h - 14 : y + 18, H - h - 8)) + 'px';
+}
+
+let partLayer = 0;               // a tap on another part closes the card and opens the next one: both have the same entry in the history
 function unpick() {
   $('#pickInfo').hidden = true;
+  clearTimeout(partLayer);
+  partLayer = setTimeout(() => layerClosed('part'), 600);
   if (app.picked >= 0) { app.picked = -1; app.dirty = true; }
 }
 
-/** "goes on in step 12", for a part that is there since another step than the one on screen. */
+/** For a part that is there since another step than the one on screen. */
 function placedIn(ui) {
   const at = app.plan.firstStep[ui];
-  return at < 0 || at === app.cur ? '' : `goes on in step ${at + 1}`;
+  return at < 0 || at === app.cur ? '' : say('goes on in step {n}', { n: at + 1 });
 }
 
 /** The first steps tell a reader that the parts have names, until one was clicked. */
 const HINT_STEPS = 3;
+const sayHint = () => { $('#hint').textContent = TOUCH ? say('Tap a part to see its name') : say('Click a part to see its name'); };
 function showHint(i) {
   if (CAPTURE || REVIEW) return;
   if (app.hinted === undefined) { app.hinted = remember('named') === '1'; app.hintFor = new Set(); }
@@ -1400,8 +1774,8 @@ function showHint(i) {
 
 /** The line for the whole manual. Shown while any step is still only proposed. */
 function manualLine(ms) {
-  const hand = REVIEW ? app.doc.steps.filter((s) => s.pinned === true && s.status !== 'approved').length : 0;
-  return `${ms.proposed} of ${ms.total} steps proposed, ${ms.approved} approved, ${ms.doubts || 'none'} with open doubts` + (hand ? `, ${hand} changed by you` : '');
+  const hand = REVIEW ? app.doc.steps.filter((s) => s.pinned === true && s.status !== 'approved').length : 0, v = { n: ms.proposed, all: ms.total, approved: ms.approved, doubts: ms.doubts };
+  return (ms.doubts ? say('{n} of {all} steps proposed, {approved} approved, {doubts} with open doubts', v) : say('{n} of {all} steps proposed, {approved} approved, none with open doubts', v)) + (hand ? `, ${hand} changed by you` : '');
 }
 
 let tocStays = false;            // review mode: the list does not jump to the step on screen while the owner works in it
@@ -1422,10 +1796,11 @@ function buildToc() {
   const ms = app.manual = manualState(app.doc);
   const line = $('#manualState');
   line.hidden = ms.proposed === 0;
-  line.replaceChildren(el('b', null, 'Proposal'), el('span', 'long', manualLine(ms)), el('span', 'short', `${ms.proposed} proposed, ${ms.approved} approved, ${ms.doubts || 'no'} open doubts`));
-  if (ms.proposed > 0) toc.append(el('p', 'tocState', `Proposal, not checked yet: ${manualLine(ms)}.`));
+  const short = { n: ms.proposed, approved: ms.approved, doubts: ms.doubts };
+  line.replaceChildren(el('b', null, say('Proposal')), el('span', 'long', manualLine(ms)), el('span', 'short', ms.doubts ? say('{n} proposed, {approved} approved, {doubts} open doubts', short) : say('{n} proposed, {approved} approved, no open doubts', short)));
+  if (ms.proposed > 0) toc.append(el('p', 'tocState', say('Proposal, not checked yet: {state}.', { state: manualLine(ms) })));
   if (CARDS && manualTitle()) {
-    const b = el('button', 'tocNeed', 'All parts and tools');
+    const b = el('button', 'tocNeed', say('All parts and tools'));
     b.type = 'button';
     b.addEventListener('click', () => { leaveDrawer(); showCover(false); });
     toc.append(b);
@@ -1439,14 +1814,14 @@ function buildToc() {
       const h = el('h3');
       const hb = el('button', null, chapterTitle(chapter));
       hb.type = 'button';
-      hb.title = 'What this chapter needs';
+      hb.title = say('What this chapter needs');
       hb.addEventListener('click', () => {
         const up = !!app.card && app.card.auto && app.card.chapter === chapter;      // its card is up already, the step waits behind it
         leaveDrawer();
         if (!up) showChapterCard(chapter);
       });
       const cond = chapterOptional(chapter);
-      if (cond !== null) { hb.append(el('span', 'opt', 'optional')); h.dataset.optional = '1'; }
+      if (cond !== null) { hb.append(el('span', 'opt', say('optional'))); h.dataset.optional = '1'; }
       h.append(hb);
       if (REVIEW) {
         h.dataset.chapter = chapter;
@@ -1465,11 +1840,11 @@ function buildToc() {
     b.append(el('span', 'n', String(i + 1)), el('span', 't', s.src.title || s.src.id));
     const approved = s.src.status === 'approved';
     const flags = (s.src.flags || []).length;
-    if (approved) { if (REVIEW || ms.proposed > 0) b.append(el('span', 'st ok', 'approved')); }
-    else if (seriousFlags(s.src).length) b.append(el('span', 'st doubt', 'open doubt'));
+    if (approved) { if (REVIEW || ms.proposed > 0) b.append(el('span', 'st ok', say('approved'))); }
+    else if (seriousFlags(s.src).length) b.append(el('span', 'st doubt', say('open doubt')));
     else if (s.src.pinned === true && REVIEW) { const n = new Set((s.src.flags || []).filter((f) => f !== NOT_MEASURED)).size; b.append(el('span', 'st hand', 'changed by you' + (n ? `, ${n} flag${n === 1 ? '' : 's'}` : ''))); }
     else if (REVIEW && flags) b.append(el('span', 'st fl', flags + (flags === 1 ? ' flag' : ' flags')));
-    else if (!REVIEW) b.append(el('span', 'st prop', 'proposed'));
+    else if (!REVIEW) b.append(el('span', 'st prop', say('proposed')));
     b.addEventListener('click', () => { leaveDrawer(); go(i); });
     li.append(b);
     if (REVIEW) {
@@ -1502,6 +1877,7 @@ function openDrawer(on, focus = true) {
   $('#menuBtn').setAttribute('aria-expanded', String(on));
   if (on && !beside()) layerOpened('contents', () => openDrawer(false)); else if (!on) layerClosed('contents');
   if (REVIEW) remember('contents', on && beside() ? 'open' : null);
+  if (!on) app.search.clear();                           // next time the contents are there again
   if (on) {
     const cur = $('#toc ol button[aria-current="step"]');
     if (cur) { cur.scrollIntoView({ block: 'center' }); if (focus) cur.focus(); }
@@ -1524,30 +1900,35 @@ function remember(name, value) {
 // ------------------------------------------------------------------ chapter card: what a chapter needs, before its first step
 /** Put the card over the 3D view, from its top, or take it away. Under it nothing can be reached with Tab. */
 function showCard(on) {
-  $('#chapterCard').hidden = !on;
+  const card = $('#chapterCard'), closes = !on && !card.hidden, had = closes && card.contains(document.activeElement), help = !!app.card && !!app.card.help;
+  card.hidden = !on;
   if (on && app.card && !app.card.auto) layerOpened('card', () => closeChapterCard(false)); else if (!on) layerClosed('card');      // a card the reader opened: the back button closes it, as Escape does
-  for (const s of ['#gl', '#stageLeft', '#stageBtns']) $(s).inert = on;
+  for (const s of ['#gl', '#pickInfo', '#stageLeft', '#stageBtns']) $(s).inert = on;
+  if (app.sources) app.sources.close(false);           // not in a frame of another web page
   if (on) showPlace(-1); else $('#ccPic').redraw = null;      // an edit may change what the chapter built: drawn again when the card is opened
   if (on) $('#ccBox').scrollTop = $('#ccCols').scrollTop = 0;      // only what is shown can be scrolled
   cardMore();
+  if (on || closes) $('#live').textContent = on ? '' : heard(app.cur);      // a screen reader says what is new in this line: of the step behind a card that is when the card goes
+  if (had) { if (help) focusQuietly($('#helpBtn')); else $('#title').focus({ preventScroll: true }); }      // its button had the keyboard, and would leave it to the top of the page
 }
 
+const manySteps = (n) => many(n, '{n} step', '{n} steps');
 function showChapterCard(chapterId, auto = false) {      // auto: the page shows it before the chapter's first step; otherwise the reader asked for it
   const need = chapterNeeds(app.plan, chapterId);
   if (need.first < 0) return;
   const chapters = [...new Set(app.plan.steps.map((s) => s.src.chapter))];
   const cond = chapterOptional(chapterId);
-  $('#ccKicker').textContent = `Chapter ${chapters.indexOf(chapterId) + 1} of ${chapters.length} \u00b7 ${need.steps} step${need.steps === 1 ? '' : 's'}${cond !== null ? ' \u00b7 optional' : ''}`;
+  $('#ccKicker').textContent = [say('Chapter {n} of {all}', { n: chapters.indexOf(chapterId) + 1, all: chapters.length }), manySteps(need.steps), ...(cond !== null ? [say('optional')] : [])].join(' \u00b7 ');
   $('#ccBox').classList.remove('cover', 'help');
   $('#ccLogo').hidden = true;
   cardHelp(false);
-  $('#ccGo').textContent = 'Start this chapter';
+  $('#ccGo').textContent = say('Start this chapter');
   $('#ccTitle').textContent = chapterTitle(chapterId);
   setOptional($('#ccOptional'), cond);
   // the finished chapter: what is on the bench or on the machine after its last step
   const end = app.plan.steps[need.last];
   $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('chapter:' + chapterId, [...end.home, ...end.own.filter((ui) => !end.taken.includes(ui))], 420, 2.2, chapterView(chapterId)));
-  $('#ccPic').alt = `The finished chapter "${chapterTitle(chapterId)}"`;
+  $('#ccPic').alt = say('The finished chapter "{title}"', { title: chapterTitle(chapterId) });
   cardNeeds(need);
   app.card = { chapter: chapterId, first: need.first, under: coverUnder(), auto };
   showCard(true);
@@ -1556,6 +1937,28 @@ function showChapterCard(chapterId, auto = false) {      // auto: the page shows
 
 /** The opening cover, when it is up now: another card that lies on it gives way to it again. */
 const coverUnder = () => { const c = app.card; return !c ? null : c.cover && c.auto ? c : c.under || null; };
+
+/**
+ * The languages of the manual on the cover and in the help, when it has more than one: a button for each, and above them, in that language,
+ * that there is one the reader's browser asks for. A translation that nobody has checked says so, with the way to the original.
+ */
+function showLanguages(on) {
+  const { all, own, now, offer, unchecked } = app.lang, some = on && all.length > 1, text = $('#ccLangSay'), check = $('#ccCheck');
+  $('#ccLang').hidden = !some;
+  check.hidden = !(some && unchecked);
+  if (!some) return;
+  text.textContent = app.lang.failed ? notLoaded() : offer ? app.lang.sayIn(offer, () => say('This manual is also available in {language}.', { language: nameOf(offer.code) })) : '';
+  text.lang = offer && !app.lang.failed ? offer.code : now.code;
+  const button = (code, cls, word) => { const b = el('button', cls, word); b.type = 'button'; b.addEventListener('click', () => changeLanguage(code)); return b; };
+  $('#ccLangs').replaceChildren(...all.map((code) => {
+    const b = button(code, '', nameOf(code));
+    b.lang = b.dataset.lang = code;
+    b.setAttribute('aria-pressed', String(code === now.code));
+    return b;
+  }));
+  if (unchecked) check.replaceChildren(document.createTextNode(say('Nobody has checked this translation yet, and a computer may have made it. If something looks wrong, the original in {language} counts.', { language: nameHere(own) }) + ' '), button(own, 'link', say('Read the original')));
+}
+const notLoaded = () => say('The texts in {language} could not be loaded.', { language: nameHere(app.lang.failed) });
 
 /** The links of the project and how the manual is used: on the cover, and on the card behind the button "?". */
 const TOUCH = window.matchMedia('(pointer: coarse)').matches;
@@ -1571,18 +1974,21 @@ function cardHelp(on) {
     return li;
   }));
   $('#ccTipsBox').hidden = !on;
+  app.news.showLine(on);
+  showLanguages(on);
   if (!on) return;
   const own = (Array.isArray(cover.tips) ? cover.tips : []).filter((t) => typeof t === 'string' && t.trim());
+  const colour = el('li', 'colour', newPartsTip());      // it changes with the settings (applySettings)
   $('#ccTips').replaceChildren(...[
-    `${TOUCH ? 'Tap' : 'Click'} any part in the 3D picture to see its name and the step it goes on in.`,
-    TOUCH ? 'Turn the picture with one finger; zoom and move it with two.' : 'Drag to turn the picture, scroll to zoom, drag with the right button to move it.',
-    newPartsTip(),
+    TOUCH ? say('Tap any part in the 3D picture to see its name and the step it goes on in.') : say('Click any part in the 3D picture to see its name and the step it goes on in.'),
+    TOUCH ? say('Turn the picture with one finger; zoom and move it with two.') : say('Drag to turn the picture, scroll to zoom, drag with the right button to move it.'),
+    colour,
     ...own,
-    ...(app.doc.steps.some((s) => (s.pictures || []).length) ? [`${TOUCH ? 'Tap' : 'Click'} a photo to make it larger.`] : []),
-    TOUCH ? 'Replay plays the step again. The button at the top left opens the contents.' : 'Arrow keys: next step and back. Space: play the step again. M: contents. S: settings.',
-    `The wheel at the top right has the settings: dark page, colours, text size, speed${whyNotAwake() ? '' : ', and a screen that stays on'}.`,
-    'Every step has its own address: copy it to come back to the step, or to ask somebody about it.',
-  ].map((t) => el('li', null, t)));
+    ...(!app.doc.steps.some((s) => (s.pictures || []).length) ? [] : [TOUCH ? say('Tap a photo to make it larger.') : say('Click a photo to make it larger.')]),
+    TOUCH ? say('Replay plays the step again. The button at the top left opens the contents, where you can also search.') : say('Arrow keys: next step and back. Space: play the step again. M: contents. S: settings. Slash (/): search the steps.'),
+    whyNotAwake() ? say('The wheel at the top right has the settings: dark page, colours, text size, speed.') : say('The wheel at the top right has the settings: dark page, colours, text size, speed, and a screen that stays on.'),
+    say('Every step has its own address: copy it to come back to the step, or to ask somebody about it.'),
+  ].map((t) => (t === colour ? t : el('li', null, t))));
 }
 
 // ------------------------------------------------------------------ the text goes on below what is seen
@@ -1598,7 +2004,7 @@ function moreBelow() {
   m.warn = warn;
   m.hidden = !on;
   m.classList.toggle('warn', !!warn);
-  const text = warn ? 'Warning below' : 'More', span = m.querySelector('span');
+  const text = warn ? say('Warning below') : say('More'), span = m.querySelector('span');
   if (span.textContent !== text) span.textContent = text;
 }
 
@@ -1626,21 +2032,25 @@ function cardMore() {
   box.classList.toggle('more', box.scrollHeight - box.clientHeight - box.scrollTop > 8);
 }
 
-const newPartsTip = () => `${colourWord(app.set.parts) || 'Coloured'} parts are new in this step.`;
+const NEW_PARTS = {
+  Red: key('Red parts are new in this step.'), Orange: key('Orange parts are new in this step.'), Yellow: key('Yellow parts are new in this step.'), Green: key('Green parts are new in this step.'), Teal: key('Teal parts are new in this step.'),
+  Blue: key('Blue parts are new in this step.'), Purple: key('Purple parts are new in this step.'), Pink: key('Pink parts are new in this step.'), '': key('Coloured parts are new in this step.'),
+};
+const newPartsTip = () => say(NEW_PARTS[colourWord(app.set.parts)]);
 
 /** The tips and the links once more, from any step. */
-function showHelp() {
-  if (!$('#chapterCard').hidden) return;
+function showHelp() { if ($('#chapterCard').hidden) helpCard(); }
+function helpCard() {
   $('#ccBox').classList.remove('cover');
   $('#ccBox').classList.add('help');
   $('#ccLogo').hidden = $('#ccPic').hidden = true;
-  $('#ccKicker').textContent = manualTitle() || 'Assembly manual';
-  $('#ccTitle').textContent = 'How to use this manual';
+  $('#ccKicker').textContent = manualTitle() || say('Assembly manual');
+  $('#ccTitle').textContent = say('How to use this manual');
   setOptional($('#ccOptional'), null);
   cardNeeds({ rows: [], tools: [] });
   cardHelp(true);
   $('#ccCols').hidden = false;
-  $('#ccGo').textContent = 'Back to the steps';
+  $('#ccGo').textContent = say('Back to the steps');
   app.card = { cover: true, help: true, chapter: '', first: app.cur, auto: false };
   showCard(true);
   focusQuietly($('#ccGo'));
@@ -1657,7 +2067,8 @@ function cardNeeds(need) {
 }
 
 /** The name of the manual, when its steps file has one ("title"). A manual with a name opens with a cover. */
-const manualTitle = () => (app.doc && typeof app.doc.title === 'string' ? app.doc.title.trim() : '');
+const titleIn = (doc) => (doc && typeof doc.title === 'string' ? doc.title.trim() : '');
+const manualTitle = () => titleIn(app.doc);
 
 /** The logo of the manual on its cover. "dark": a second file for a dark page; without one the logo stands on a light plate there. */
 function showLogo() {
@@ -1678,32 +2089,32 @@ function showCover(auto, house = false) {
   $('#ccBox').classList.remove('help');
   $('#ccBox').classList.add('cover');
   showLogo();
-  $('#ccKicker').textContent = `Assembly manual \u00b7 ${need.steps} step${need.steps === 1 ? '' : 's'} \u00b7 ${chapters} chapter${chapters === 1 ? '' : 's'}`;
+  $('#ccKicker').textContent = [say('Assembly manual'), manySteps(need.steps), many(chapters, '{n} chapter', '{n} chapters')].join(' \u00b7 ');
   $('#ccTitle').textContent = manualTitle();
   setOptional($('#ccOptional'), null);
   const all = app.model.units.filter((u) => app.plan.firstStep[u.index] >= 0 && !app.plan.replaced.has(u.index)).map((u) => u.index);
   $('#ccPic').hidden = !setPicture($('#ccPic'), () => thumbnail('cover', all, 760, 2.2, finishedView()));
-  $('#ccPic').alt = `${manualTitle()}, finished`;
+  $('#ccPic').alt = say('{title}, finished', { title: manualTitle() });
   cardNeeds(need);
   cardHelp(true);
   $('#ccCols').hidden = false;
   need.rows.forEach((r, k) => {                         // the parts of an optional chapter are not for everybody: say so, as the PDF does
     const n = r.units.filter((ui) => chapterOptional(app.plan.steps[app.plan.firstStep[ui]].src.chapter) !== null).length;
     if (!n) return;
-    const nm = $('#ccParts').children[k].querySelector('.nm'), kd = nm.querySelector('.kd'), text = n === r.units.length ? 'optional' : `${n} of them optional`;
+    const nm = $('#ccParts').children[k].querySelector('.nm'), kd = nm.querySelector('.kd'), text = n === r.units.length ? say('optional') : say('{n} of them optional', { n });
     if (kd) kd.append(' \u00b7 ' + text); else nm.append(el('span', 'kd', text));
   });
   if (CARDS) tickList(need.rows);
   const on = auto ? placeOf() : -1;                      // where this reader stopped: that is what they come back for
   const to = on > 0 && !house ? on : 0, under = auto ? null : coverUnder();
-  $('#ccGo').textContent = to > 0 ? `Go on at step ${to + 1}` : auto ? 'Start' : under ? 'Back' : 'Back to the steps';
+  $('#ccGo').textContent = to > 0 ? say('Go on at step {n}', { n: to + 1 }) : auto ? say('Start') : under ? say('Back') : say('Back to the steps');
   if (auto) {                                            // the step the big button leads to waits behind it, as behind the card of a chapter: "Next" and "Replay" beside it mean that step
     if (app.cur !== to) { app.cur = to; app.from = stepView(to); showStep(to); }
     app.playing = false; app.t = 0; app.dirty = true;
     setRest(null);
   }
   app.card = { cover: true, chapter: '', first: to, auto, on: to, house, under };
-  if (auto) { history.replaceState(null, '', location.href.split('#')[0]); app.address = location.href; }      // the address of the cover names no step: it opens with the cover again
+  if (auto) { history.replaceState(history.state, '', location.href.split('#')[0]); app.address = location.href; }      // the address of the cover names no step: it opens with the cover again
   showCard(true);
   showPlace(on, house);
   focusQuietly($('#ccGo'));
@@ -1738,12 +2149,22 @@ function resetView() {
   putAway($('#resetView'));
   app.dirty = true;
 }
-function stepFromHash() {
+function idFromHash() {
   const m = /(?:^#|&)step=([^&]+)/.exec(location.hash);
-  if (!m) return -1;
-  let id = m[1];
-  try { id = decodeURIComponent(id); } catch { /* keep as written */ }
-  return app.plan.steps.findIndex((s) => s.src.id === id);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }      // keep as written
+}
+function stepFromHash() {
+  const id = idFromHash();
+  return id === null ? -1 : app.plan.steps.findIndex((s) => s.src.id === id);
+}
+
+/** The address has changed: to its step, and to the cover when it names none. One from before a change of language names the language of before, and is put right. */
+function byAddress() {
+  const i = stepFromHash();
+  if (i >= 0 && (i !== app.cur || app.card)) go(i);
+  else if (!location.hash && CARDS && !app.card) { go(0); opening(); }
+  languageInAddress();
 }
 
 /** Next step. A reader who enters a new chapter this way first gets its opening card. */
@@ -1772,12 +2193,55 @@ function holdForCard(chapter) {
   setRest(null);                                         // also when the steps go on by themselves: this is where the parts are fetched
 }
 
+function sayFullscreen() {
+  const fs = $('#fsBtn'), on = !!document.fullscreenElement;
+  fs.setAttribute('aria-pressed', String(on));
+  fs.setAttribute('aria-label', on ? say('Leave full screen') : say('Full screen'));
+}
+
 function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen().catch(() => { /* refused by the browser: nothing to do */ });
 }
 
+/** The step on screen, for somebody who tells of a problem with it: as its author wrote it, and in which language it is read. */
+const stepNow = () => { const src = app.written.steps[app.cur]; return { doc: app.doc, id: src.id || '', n: app.cur + 1, of: app.plan.steps.length, title: src.title || '', manual: titleIn(app.written), page: location.href, lang: app.lang.code }; };
+
+/** What a step shows, for the search (makeIndex). */
+const saidBy = ({ src }, i) => ({
+  id: src.id, title: src.title || src.id || '', chapter: chapterTitle(src.chapter), text: src.text || '',
+  parts: partsList(app.plan, i).map(rowName), tools: (src.tools || []).map(toolName), notes: (src.notes || []).filter((n) => n && n.text),
+});
+
+/** Search, what changed, where parts come from, and telling of a problem: see search.js, news.js, sources.js and tell.js. */
+function wireReader() {
+  for (const text of [...aboutProblems(app.written, app.model.units.map((u) => u.file)), ...languageProblems(app.written)]) console.warn('steps file: ' + text);
+  const layer = (name) => ({ opened: (close) => layerOpened(name, close), closed: () => layerClosed(name) });
+  app.sources = new SourceCard($('#partFrom'), layer('from'));
+  app.tell = new Tell($('#stepTell'), stepNow, (run) => app.lang.asWritten(run));
+  app.news = new News({
+    ...layer('news'),
+    doc: () => app.doc,
+    written: () => (REVIEW ? app.doc : app.written),     // the review changes the manual, and has no translation
+    where: () => (CARDS && manualTitle() ? where() : ''),
+    wasHere: () => place.read(where()) !== null,
+    step: (id) => { const i = app.plan.steps.findIndex((s) => s.src.id === id); return { n: i + 1, title: app.plan.steps[i].src.title || '' }; },
+    go: (id) => { showPanel(); go(app.plan.steps.findIndex((s) => s.src.id === id)); $('#title').focus({ preventScroll: true }); },
+  });
+  app.search = new Search({
+    of: () => app.doc,
+    steps: () => app.plan.steps.map(saidBy),
+    now: () => app.plan.steps[app.cur].src.id,
+    go: (i) => { leaveDrawer(); go(i); },
+    leave: () => { if (beside()) $('#findText').blur(); else openDrawer(false); },
+  });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (!$('#pickInfo').hidden) placeInfo(); }).observe(stage);
+  window.addEventListener('pointerdown', () => { app.sameTap = false; }, true);
+  $('#pickInfo').addEventListener('click', (e) => { if (app.sameTap && e.detail) e.preventDefault(); }, true);      // a finger that is lifted also clicks what has come up under it
+}
+
 function wireUi() {
+  wireReader();
   $('#prev').addEventListener('click', () => go(app.cur - 1));
   $('#next').addEventListener('click', nextStep);
   $('#replay').addEventListener('click', () => { if (app.card && app.card.auto) closeChapterCard(true); else go(app.cur); });
@@ -1788,8 +2252,8 @@ function wireUi() {
   $('#manualState').addEventListener('click', () => openDrawer(true));
   $('#helpBtn').addEventListener('click', showHelp);
   $('#setBtn').addEventListener('click', () => openSettings($('#settings').hidden));
-  $('#autoBtn').addEventListener('click', () => pause($('#autoBtn').textContent === 'Pause'));
-  $('#hint').textContent = `${TOUCH ? 'Tap' : 'Click'} a part to see its name`;
+  $('#autoBtn').addEventListener('click', () => pause($('#autoBtn').pauses));
+  sayHint();
   $('#homeBtn').addEventListener('click', () => { go(0); if (CARDS) opening(true); });
   $('#ccGo').addEventListener('click', () => { if (app.card && !app.card.help) showPanel(); closeChapterCard(true); });
   $('#pvClose').addEventListener('click', closePhoto);
@@ -1815,16 +2279,11 @@ function wireUi() {
   if (document.fullscreenEnabled) {
     fs.hidden = false;
     fs.addEventListener('click', toggleFullscreen);
-    document.addEventListener('fullscreenchange', () => {
-      const on = !!document.fullscreenElement;
-      fs.setAttribute('aria-pressed', String(on));
-      fs.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen');
-    });
+    document.addEventListener('fullscreenchange', sayFullscreen);
   }
   window.addEventListener('hashchange', (e) => {
     if (ownStepBack(e.newURL)) return;                 // the entry under something that was open names an older step: the manual stays where it is
-    const i = stepFromHash();
-    if (i >= 0 && (i !== app.cur || app.card)) go(i);
+    byAddress();
   });
   wireLayers();
   wireMore();
@@ -1840,6 +2299,8 @@ function wireUi() {
       e.preventDefault();
       return;
     }
+    if (app.news.open) { app.news.key(e); return; }       // the list of changes lies over everything
+    if (app.sources.open && app.sources.key(e)) return;
     if (app.menu && app.menu.open && e.key === 'Escape') { app.menu.close(); e.preventDefault(); return; }
     if (!$('#qView').hidden) {                           // the Questions view covers the steps: only Escape, and Ctrl+S, mean something
       if (e.key === 'Escape') { closeQ(); e.preventDefault(); }
@@ -1860,6 +2321,7 @@ function wireUi() {
     if (e.key === 'Escape' && !$('#drawer').hidden && !beside()) { openDrawer(false); e.preventDefault(); return; }      // the contents lie over everything, a card too
     if (e.key === 'Escape' && !$('#settings').hidden) { openSettings(false); e.preventDefault(); return; }
     if ((e.key === 's' || e.key === 'S') && ($('#drawer').hidden || beside())) { openSettings($('#settings').hidden); e.preventDefault(); return; }
+    if (e.key === '/') { if ($('#drawer').hidden) openDrawer(true, false); app.search.start(); e.preventDefault(); return; }
     const onButton = ['BUTTON', 'A'].includes(e.target.tagName);
     if (!$('#chapterCard').hidden) {                     // the opening card of a chapter: Enter, Space, Escape or Next start the chapter
       if (e.key === 'Escape') { closeChapterCard(!!app.card.auto); e.preventDefault(); }       // a card opened from the contents just closes
@@ -1868,6 +2330,7 @@ function wireUi() {
       else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { go(Math.max(0, app.card.first - 1)); e.preventDefault(); }
       return;
     }
+    if (e.key === 'Escape' && $('#pickInfo.links:not([hidden])')) { const inside = $('#pickInfo').contains(document.activeElement); unpick(); if (inside) canvas.focus({ preventScroll: true }); e.preventDefault(); return; }
     switch (e.key) {
       case 'ArrowRight': case 'PageDown': nextStep(); break;
       case 'ArrowLeft': case 'PageUp': go(app.cur - 1); break;
@@ -1886,17 +2349,27 @@ function wireUi() {
 
   // a tap on a part (not a drag) names it
   let down = null;
-  canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  canvas.addEventListener('pointerdown', (e) => {
+    const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    down = { x: e.clientX, y: e.clientY, t: performance.now(), ui: app.pipe.inLens(x, y) ? app.pipe.pick(x, y) : null };      // in the lens the part counts that was there when the finger came down: if it slips a little, the lens is gone
+  });
   canvas.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6 || performance.now() - down.t > 500) return;
     const r = canvas.getBoundingClientRect();
     if (app.dirty) { app.dirty = false; update(); }
-    const ui = app.pipe.pick(e.clientX - r.left, e.clientY - r.top);
+    const ui = down.ui ?? app.pipe.pick(e.clientX - r.left, e.clientY - r.top);
     if (ui < 0 || !app.model.units[ui]) { unpick(); return; }
     if (app.menu && !app.model.units[ui].cable) { app.menu.about({ unit: ui, at: { x: e.clientX, y: e.clientY } }); return; }
-    const u = app.model.units[ui];
+    app.sameTap = true;
     pick(ui, e.clientX - r.left, e.clientY - r.top);
   });
+  if (CARDS) {
+    app.share = new Share($('#stepShare'), {
+      doc: () => app.doc, opened: (close) => layerOpened('share', close), closed: () => layerClosed('share'),
+      step: () => { const { id, title } = here(), name = manualTitle(), n = app.cur + 1; return { id, name: name ? say('{manual}, step {n}: {title}', { manual: name, n, title: title || '' }) : say('Step {n}: {title}', { n, title: title || '' }) }; },
+      lang: () => app.lang.code,
+    });
+  }
   window.addEventListener('beforeunload', (e) => { if (app.changed || (app.q && app.q.changed)) { e.preventDefault(); e.returnValue = ''; } });
 }
 
@@ -1987,7 +2460,7 @@ function showReview(i, force = false) {
 function replan(keep) {
   applySettings();                                       // the file may say something new about the look
   app.plan = buildPlan(app.doc, app.model.units, app.model.parts.mates || []);
-  app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.callouts.clear(); app.tight.clear();
+  app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.lenses.clear(); app.callouts.clear(); app.tight.clear();
   for (const k of [...app.thumbs.keys()]) if (k.startsWith('chapter:') || k.startsWith('picture:')) app.thumbs.delete(k);
   setReach();
   app.cur = sameStep(keep.id, keep.units);
@@ -2041,7 +2514,7 @@ function edit(e, { key = null, show = false, replay = false } = {}) {
     app.plan.doc = app.doc;
     app.doc.steps.forEach((s, i) => { app.plan.steps[i].src = s; });
     const src = here();
-    if (e.camera !== undefined) { app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.dirty = true; }
+    if (e.camera !== undefined) { app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.lenses.clear(); app.dirty = true; }
     if (key) showWords(src); else showStep(app.cur);
     if (e.title !== undefined) { const t = document.querySelector('#toc button[aria-current="step"] .t'); if (t) t.textContent = src.title || src.id; }
   } else {
@@ -2289,20 +2762,20 @@ async function saveNow(force, auto) {
 async function saveAnswers(force = false, quiet = false) {
   const q = app.q, f = app.qFile;
   if (!q || !f) return false;
-  const say = (text, cls = '') => { const m = $('#qMsg'); m.className = cls; m.textContent = text; };
+  const status = (text, cls = '') => { const m = $('#qMsg'); m.className = cls; m.textContent = text; };
   const text = q.text();
   if (!app.canSaveAnswers) {
     download(text, f.name);
     q.changed = false;
-    say(`Downloaded. Put it in place as ${f.shown}.`);
+    status(`Downloaded. Put it in place as ${f.shown}.`);
     updateQ();
     return false;
   }
   try {
-    say('Saving');
+    status('Saving');
     const r = await put('answers', f.apiPath, text, f.mtime, force);
     if (r.conflict) {
-      say(`Not saved: ${r.error}. `, 'bad');
+      status(`Not saved: ${r.error}. `, 'bad');
       const b = el('button', null, 'Overwrite anyway');
       b.type = 'button';
       b.addEventListener('click', () => saveAnswers(true));
@@ -2312,12 +2785,12 @@ async function saveAnswers(force = false, quiet = false) {
     }
     f.mtime = String(r.mtime);
     q.changed = q.text() !== text;                       // written on while it was being saved: that is saved next
-    say('Saved ' + new Date().toLocaleTimeString() + (r.backup ? ' (previous version kept as ' + r.backup + ')' : ''));
+    status('Saved ' + new Date().toLocaleTimeString() + (r.backup ? ' (previous version kept as ' + r.backup + ')' : ''));
     if (!quiet && !app.changed) setMsg('Saved ' + new Date().toLocaleTimeString() + ': answers');
     updateQ();
     return true;
   } catch (e) {
-    say('Not saved: ' + (e.message || e), 'bad');
+    status('Not saved: ' + (e.message || e), 'bad');
     if (quiet) throw e;
     return false;
   }
@@ -2455,11 +2928,11 @@ function differences(old, now) {
   add('New: step', 'New: steps', now.steps.filter((s) => !a.has(s.id)));
   add('Different: step', 'Different: steps', now.steps.filter((s) => a.has(s.id) && bare(s) !== bare(a.get(s.id))));
   add('Other doubts: step', 'Other doubts: steps', now.steps.filter((s) => a.has(s.id) && bare(s) === bare(a.get(s.id)) && JSON.stringify(s.flags) !== JSON.stringify(a.get(s.id).flags)));
-  const say = (text) => out.push(document.createTextNode(' ' + text));
+  const also = (text) => out.push(document.createTextNode(' ' + text));
   const gone = old.steps.filter((s) => !b.has(s.id)).length;
-  if (gone) say(gone === 1 ? 'One step is gone.' : `${gone} steps are gone.`);
-  if (old.steps.filter((s) => b.has(s.id)).map((s) => s.id).join() !== now.steps.filter((s) => a.has(s.id)).map((s) => s.id).join()) say(`The order is different: ${numbersOf(old, now).filter((n) => n.was && n.now && n.was !== n.now).length} steps have another number.`);
-  if (out.length === 1) say('The steps are the same.');
+  if (gone) also(gone === 1 ? 'One step is gone.' : `${gone} steps are gone.`);
+  if (old.steps.filter((s) => b.has(s.id)).map((s) => s.id).join() !== now.steps.filter((s) => a.has(s.id)).map((s) => s.id).join()) also(`The order is different: ${numbersOf(old, now).filter((n) => n.was && n.now && n.was !== n.now).length} steps have another number.`);
+  if (out.length === 1) also('The steps are the same.');
   return out;
 }
 
@@ -2750,6 +3223,7 @@ function applySettings() {
   const was = app.set, before = look;
   app.set = CAPTURE ? START : settled(app.doc && app.doc.look, app.own);
   look = lookOf(app.set, DEVICE_DARK.matches);
+  if (LINES) look = { ...look, scene: LINE_ART, picture: LINE_ART, cover: LINE_ART };
   const root = document.documentElement;
   root.dataset.theme = look.theme;
   root.dataset.ground = look.ground;
@@ -2766,7 +3240,7 @@ function applySettings() {
     if (!$('#ccLogo').hidden) showLogo();
   }
   if (app.set.speed !== was.speed && app.playing) playOn();      // from where it is: no jump
-  const tip = [...$('#ccTips').children].find((li) => li.textContent.endsWith(' parts are new in this step.'));
+  const tip = $('#ccTips .colour');
   if (tip) tip.textContent = newPartsTip();
   app.dirty = true;
 }
@@ -2776,6 +3250,7 @@ function sizeLabels() {
   const k = stage.clientWidth < 520 ? 1 : app.set.text;
   app.tight.clear();
   if (k === labelWant) return;
+  app.lenses.clear();                                // it keeps clear of the labels
   labelWant = k;
   for (const t of labelTextures.values()) t.dispose();
   labelTextures.clear();
@@ -2784,7 +3259,7 @@ function sizeLabels() {
 /** The colours of the path lines, the labels and the rings. Labels and rings are painted: they are painted again when they are needed. */
 function paintOverlay() {
   for (const m of [trailHalo, headHaloMat, callHalo]) m.color.set(look.scene.halo);
-  for (const m of [trailMat, headMat]) m.color.set(look.scene.trail);
+  for (const m of [TRAILS.mat, LENS_TRAILS.mat, headMat]) m.color.set(look.scene.trail);
   callLine.color.set(look.scene.call);
   for (const store of [labelTextures, ringMaps]) { for (const t of store.values()) t.dispose(); store.clear(); }
 }
@@ -2848,8 +3323,17 @@ function openSettings(on, focus = true) {
   if (app.rest && app.rest.what === 'next') rest();      // the time to read the step begins when its text is seen again
   if (!on) { if (focus) focusQuietly($('#setBtn')); return; }
   app.panel.draw();
+  if (app.kept) app.kept.opened();
   $('#settings').scrollTop = 0;
   $('#setTitle').focus({ preventScroll: true });
+}
+
+/** The manual on this device (offline.js) has something to say: at the top of a page that was opened without internet, and in the settings. */
+function showKept() {
+  const l = $('#keptLine'), text = app.kept.line(dateOfManual(app.doc));
+  if (l.textContent !== text) l.textContent = text;
+  l.hidden = !text;
+  if (app.panel) app.panel.draw();
 }
 
 function wireSettings() {
@@ -2862,6 +3346,11 @@ function wireSettings() {
     change: (name, value) => choose({ ...app.own, [name]: value }),
     close: () => openSettings(false),
     why: { awake: whyNotAwake },
+    keep: app.kept,
+    language: app.lang.all.length < 2 ? null : {
+      all: app.lang.all.map((code) => [code, nameOf(code)]), now: () => app.lang.now.code, take: changeLanguage,
+      says: () => (app.lang.failed ? notLoaded() : app.lang.unchecked ? say('Translation, not checked') : ''),
+    },
     refused: () => app.awake.refused,
     still: () => STILL.matches,
     taken,
@@ -2900,7 +3389,7 @@ function wireSettings() {
 
 // Where a reader stopped: the cover offers to go on there. Not in review mode, and not once the last step was reached.
 // Both belong to the address and the name of the manual: on this computer one address shows many manuals, one after the other.
-const where = () => new URL(STEPS_URL, location.href).pathname + ' ' + manualTitle();
+const where = () => new URL(STEPS_URL, location.href).pathname + ' ' + titleIn(app.written);      // the name as it was written: it is the same manual in every language
 /** The step where this reader stopped, or -1. */
 function placeOf() {
   const id = CARDS && manualTitle() ? place.read(where()) : null;
@@ -2908,6 +3397,7 @@ function placeOf() {
 }
 function keepPlace(i) {
   if (!CARDS || !manualTitle() || i < 1) return;         // step 1 is where everybody lands: it does not wipe out the place
+  app.news.reads();
   if (app.placeAt === undefined) app.placeAt = placeOf();
   if (i === app.awayAt) return;                          // the same step once more
   app.awayAt = i;
@@ -2921,12 +3411,12 @@ function keepPlace(i) {
 function tickList(rows) {
   const have = ticks.read(where()), boxes = [];
   let before = null;                                     // the ticks that were just cleared: they can come back
-  const say = () => {
+  const tell = () => {
     const n = boxes.filter((b) => b.checked).length;
     $('#ccHave').hidden = false;                         // always there: a line that comes with the first tick would push the list away under the finger
     $('#ccHaveNone').hidden = n === 0 && !before;
-    $('#ccHaveText').textContent = n === 0 ? (before ? 'Nothing is ticked.' : 'Tick what you have on the bench.') : n === rows.length ? 'You have everything.' : `You have ${n} of ${rows.length}.`;
-    $('#ccHaveNone').textContent = before ? 'Bring my ticks back' : 'Clear all ticks';
+    $('#ccHaveText').textContent = n === 0 ? (before ? say('Nothing is ticked.') : say('Tick what you have on the bench.')) : n === rows.length ? say('You have everything.') : say('You have {n} of {all}.', { n, all: rows.length });
+    $('#ccHaveNone').textContent = before ? say('Bring my ticks back') : say('Clear all ticks');
   };
   const set = (k, on) => {
     boxes[k].checked = on;
@@ -2936,21 +3426,22 @@ function tickList(rows) {
   rows.forEach((r, k) => {
     const li = $('#ccParts').children[k], b = el('input');
     b.type = 'checkbox';
-    b.setAttribute('aria-label', `${r.sub ? 1 : r.units.length} \u00d7 ${rowName(r).name}, I have it`);
+    b.setAttribute('aria-label', say('{n} \u00d7 {name}, I have it', { n: r.sub ? 1 : r.units.length, name: rowName(r).name }));
     if (!k) b.setAttribute('aria-describedby', 'ccTickHint');
-    b.tabIndex = k ? -1 : 0;                             // one stop for Tab, the arrow keys go through the list
+    const reach = (j, on) => { boxes[j].tabIndex = on ? 0 : -1; const g = $('#ccParts').children[j].querySelector('.get'); if (g) g.tabIndex = on ? 0 : -1; };      // where the part of a row comes from goes with its tick
     b.addEventListener('keydown', (e) => {
       const to = boxes[k + ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key] || 0)];
       if (!to || to === b) return;
       e.preventDefault();
-      b.tabIndex = -1; to.tabIndex = 0;
+      reach(k, false); reach(boxes.indexOf(to), true);
       to.focus();
     });
     boxes.push(b);
+    reach(k, !k);                                        // one stop for Tab, the arrow keys go through the list
     li.append(b);
     li.classList.add('tick');
     set(k, have.has(r.key));
-    li.addEventListener('click', (e) => { before = null; set(k, e.target === b ? b.checked : !b.checked); ticks.write(where(), have); say(); });
+    li.addEventListener('click', (e) => { before = null; set(k, e.target === b ? b.checked : !b.checked); ticks.write(where(), have); tell(); });
   });
   $('#ccHaveNone').onclick = () => {
     const back = before;
@@ -2958,17 +3449,17 @@ function tickList(rows) {
     have.clear();
     rows.forEach((r, k) => set(k, !!back && back.has(r.key)));
     ticks.write(where(), have);
-    say();
+    tell();
   };
-  say();
+  tell();
 }
 
 /** On the cover: where this reader stopped, and beside the big button the way it does not go: back to the beginning, or there. */
 function showPlace(i, house = false) {
   $('#ccOnBox').hidden = $('#ccOn').hidden = i < 1;
   if (i < 1) return;
-  $('#ccWas').textContent = `Step ${i + 1}: ${app.plan.steps[i].src.title || ''}`;
-  $('#ccOn').textContent = house ? `Go on at step ${i + 1}` : 'From the beginning';
+  $('#ccWas').textContent = say('Step {n}: {title}', { n: i + 1, title: app.plan.steps[i].src.title || '' });
+  $('#ccOn').textContent = house ? say('Go on at step {n}', { n: i + 1 }) : say('From the beginning');
   $('#ccOn').onclick = () => { showPanel(); goOn(house ? i : 0); };
 }
 
@@ -2997,7 +3488,118 @@ function fail(e) {
   const l = $('#loading');
   l.hidden = false;
   l.className = 'error';
-  l.textContent = 'Could not load the manual: ' + player.error;
+  l.textContent = say('Could not load the manual: {why}', { why: player.error });
+}
+
+/**
+ * The page, its style and its script are three files, and a browser may take one of them from its store when the web site has a new version:
+ * then the script looks for an element that the page does not have. All three are asked for once more, past that store; when one has changed,
+ * the page is opened again. Once, until the manual has opened, and never where that cannot be remembered: it could go on for ever. -> true: it is on its way
+ */
+async function renewed(e) {
+  if (!READER || CAPTURE || !(e instanceof TypeError) || remember('renewed')) return false;
+  const text = async (url, cache) => { const r = await fetch(url, { cache, signal: AbortSignal.timeout(10000) }); return r.ok ? r.text() : ''; };
+  const changed = async (url) => { const had = await text(url, 'force-cache'), now = await text(url, 'reload'); return now && now !== had; };
+  const any = await Promise.all([OPENED, 'style.css', 'player.js'].map(changed)).catch(() => []);
+  if (!any.some(Boolean)) return false;
+  remember('renewed', 'yes');
+  if (!remember('renewed')) return false;
+  location.reload();
+  return true;
+}
+
+// ------------------------------------------------------------------ one step in another web page (embed.js)
+/** The bar with the step's name comes at once, the model when the frame comes into view. -> false: there is no such step, and nothing to load. */
+async function startEmbed() {
+  app.embed = new Embed({
+    doc: app.doc, lang: app.lang.code, canvas,
+    step: () => { const id = idFromHash(), i = app.doc.steps.findIndex((s) => s.id === id), s = app.doc.steps[i]; return s ? { id, number: i + 1, title: s.title || '', warns: (s.notes || []).some((n) => n.kind === 'warning'), open: s.status !== 'approved' } : null; },
+    play: () => go(app.cur),
+    hold: (on) => { if (on) controls.connect(canvas); else controls.disconnect(); },      // without it the page around the frame gets the wheel and the fingers
+  });
+  const there = app.embed.tell();
+  window.addEventListener('hashchange', () => { if (!app.embed.tell()) return; if (app.embed.lost || (!player.ready && !there)) location.reload(); else if (player.ready) showStill(); });
+  DEVICE_DARK.addEventListener('change', applySettings);
+  if (there) await app.embed.view;
+  return there;
+}
+
+/** The step of the frame, finished: a still picture until the reader clicks it. */
+function showStill() {
+  const i = Math.max(0, stepFromHash());
+  app.embed.let();
+  Object.assign(app, { cur: i, t: 1, playing: false, userCam: false, glide: null, from: stepView(i), dirty: true });
+  const box = $('#stagePhoto');
+  box.disabled = true;                                   // there is no larger one here
+  box.querySelector('img').onerror = (e) => { if (!box.hidden) { app.gone.add(e.currentTarget.src); showStill(); } };
+  const s = app.plan.steps[i], photo = stagePhoto(i, picturesOf(s.src));
+  app.embed.ready(photo ? 'photo' : s.home.length || s.own.length || s.shown.length ? 'step' : '');
+}
+
+// ------------------------------------------------------------------ the language (lang.js: what is said, languages.js: which one it is)
+let fixed = null;                                      // the texts that stand in index.html
+
+/** From here on everything is said in the language of app.lang, and the manual is in it. What the page has written already stays as it is: see changeLanguage(). */
+function speakNow() {
+  const { code, manual } = app.lang.now, root = document.documentElement;
+  app.lang.speak();
+  app.doc = app.saved = manual ? inLanguage(app.written, manual) : app.written;
+  if (!fixed) fixed = fixedTexts(document.body);
+  sayFixed(fixed);
+  if (root.lang !== code) root.lang = code;
+  const title = manualTitle();
+  document.title = title ? say('{title} \u00b7 assembly manual', { title }) : say('Assembly manual');
+  $('#docName').textContent = title;
+  $('#docName').hidden = !title;
+}
+
+/** The address says in which language the manual is read when that is not its own, or when the browser cannot remember it: who copies it hands that on, and loading the page again keeps it. */
+function languageInAddress() {
+  if (!CARDS || app.lang.all.length < 2) return;
+  const u = new URL(location.href), { code, own, forgets } = app.lang, has = u.searchParams.get('lang') || '', want = code || (forgets || has === own ? own : '');
+  if (has === want) return;
+  if (want) u.searchParams.set('lang', want); else u.searchParams.delete('lang');
+  history.replaceState(history.state, '', u.href);
+  if (app.address) app.address = location.href;
+}
+
+/** The reader wants another language. The model is not loaded again: the step, the view and the ticks stay as they are. */
+async function changeLanguage(code) {
+  const was = app.lang.now, done = await app.lang.to(code);
+  if (done) app.lang.forgets = !chosen.write(code);
+  if (done && app.lang.now !== was) sayAnew(); else if (done || app.lang.failed === code) { showLanguages(!$('#ccLang').hidden); app.panel.draw(); }
+}
+
+/** Everything that stands on the page is written once more, in the language of now. */
+function sayAnew() {
+  const on = document.activeElement, from = ['#ccLang', '#ccCheck', '#settings'].find((s) => $(s).contains(on));
+  speakNow();
+  app.plan = buildPlan(app.doc, app.model.units, app.model.parts.mates || []);      // the same plan with other words
+  if (app.pale) app.pale.plan = app.plan;
+  app.callouts.clear(); app.lenses.clear(); app.tight.clear();      // the names in the picture are of another width now, and the close-up keeps clear of them
+  buildToc();
+  showStep(app.cur);
+  sayCard();
+  sayHint();
+  sayFullscreen();
+  showAuto();
+  if (app.share) app.share.words();
+  app.panel.build();
+  app.panel.draw();
+  if (app.kept) showKept();
+  languageInAddress();
+  app.dirty = true;
+  const to = from === '#settings' ? $('#settings input[name="set-language"]:checked') : from ? $('#ccLangs [aria-pressed="true"]') : null;      // what had the keyboard was made anew
+  if (to) focusQuietly(to);
+}
+
+/** The card that is open, in another language: it stays where it was scrolled to. */
+function sayCard() {
+  const c = app.card;
+  if (!c || $('#chapterCard').hidden) return;
+  const at = [$('#ccBox'), $('#ccCols')].map((e) => [e, e.scrollTop]);
+  if (c.help) helpCard(); else if (c.cover) showCover(c.auto, c.house); else showChapterCard(c.chapter, c.auto);
+  for (const [e, top] of at) e.scrollTop = top;
 }
 
 async function start() {
@@ -3005,36 +3607,35 @@ async function start() {
   const stepsRes = await fetchJson(stepsAbs.href);
   const doc = stepsRes.json;
   if (!doc || !Array.isArray(doc.steps) || !doc.steps.length) throw new Error('the steps file has no steps');
-  app.doc = app.saved = doc;
-  if (manualTitle()) {
-    document.title = `${manualTitle()} \u00b7 assembly manual`;
-    $('#docName').textContent = manualTitle();
-    $('#docName').hidden = false;
-  }
+  app.written = doc;
+  app.lang = new Languages(REVIEW ? {} : doc, { page: location.href, steps: STEPS_ABS, there: REVIEW ? [] : __UI_LANGUAGES__, asked: q.get('lang'), only: CAPTURE || EMBED || REVIEW, tool: CAPTURE });
+  await app.lang.start();
+  speakNow();
+  languageInAddress();
   app.savedText = stepsRes.text;
   app.write = writerFor(stepsRes.text, doc);
   app.baseMtime = stepsRes.mtime;
   const glbUrl = new URL(doc.model || 'model/model.glb', stepsAbs);
   const partsUrl = new URL('parts.json', glbUrl);
+  if (EMBED) { applySettings(); if (!(await startEmbed())) return; }
 
-  const pr = Math.min(window.devicePixelRatio || 1, 2);
+  const pr = Math.min(window.devicePixelRatio || 1, LINES ? 4 : 2);      // a line drawing is taken larger: on paper every step of a line is seen
   const ss = parseFloat(q.get('ss')) || (pr >= 2 ? 1.5 : 2);
   applySettings();
-  const pipe = new Pipeline(canvas, { capture: CAPTURE, pixelRatio: pr, ss, accent: NUMBER(look.scene.parts), ink: inkNumbers(look.scene) });
+  const pipe = new Pipeline(canvas, { capture: CAPTURE, pixelRatio: pr, ss, accent: NUMBER(look.scene.parts), ink: inkNumbers(look.scene), lineArt: LINES });
   app.pipe = pipe;
   paintOverlay();
   const model = await loadModel(glbUrl.href, partsUrl.href, pipe.accent, (f) => { $('#loadingFill').style.width = Math.round(f * 100) + '%'; });
   addCables(model, doc, pipe.accent);
   app.model = model;
   app.state = makeState(model.units.length);
-  app.plan = buildPlan(doc, model.units, model.parts.mates || []);
+  app.plan = buildPlan(app.doc, model.units, model.parts.mates || []);
   app.em = { units: model.units, mates: model.parts.mates || [] };
   app.manual = manualState(doc);
   for (const p of app.plan.problems) (p.level === 'error' ? console.error : console.warn)('steps file: ' + (p.step ? p.step + ': ' : '') + p.text);
 
   setReach();
-  trailRoot.matrix.copy(model.bounds.toWorld);
-  trailRoot.matrixWorldNeedsUpdate = true;
+  for (const { root } of [TRAILS, LENS_TRAILS]) { root.matrix.copy(model.bounds.toWorld); root.matrixWorldNeedsUpdate = true; }
 
   const size = () => {
     const w = stage.clientWidth, h = stage.clientHeight;
@@ -3042,7 +3643,7 @@ async function start() {
     pipe.setSize(w, h);
     sizeLabels();
     camera.aspect = w / h;
-    app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.callouts.clear();
+    app.views.clear(); app.ghosts.clear(); app.locators.clear(); app.lenses.clear(); app.callouts.clear();
     if (CAPTURE) { if (player.ready) update(); } else app.dirty = true;
   };
   size();
@@ -3056,8 +3657,13 @@ async function start() {
     controls.minPolarAngle = 0.002;                      // never exactly straight down or up: there the direction no longer says which way the
     controls.maxPolarAngle = Math.PI - 0.002;            // picture is turned, and "Use this view" would store another picture than the one on screen
     controls.maxDistance = model.bounds.radius * 12;
-    controls.addEventListener('start', () => { app.userCam = true; $('#resetView').hidden = false; unpick(); });
-    controls.addEventListener('change', () => { app.dirty = true; });
+    controls.addEventListener('start', unpick);
+    controls.addEventListener('change', () => {          // not at the start: a mere tap on a part turns nothing, and there is nothing to reset
+      if (!app.userCam && camera.position.distanceTo(stood) < 1e-6 * model.bounds.radius) return;      // a pen and some mice tell of a move that is none
+      app.userCam = app.dirty = true;
+      $('#resetView').hidden = false;
+    });
+    if (EMBED) controls.disconnect();
   }
 
   if (SHOW_UI) {
@@ -3069,6 +3675,7 @@ async function start() {
       $('#rvSave').textContent = app.canSave ? 'Save' : 'Download steps file';
       await loadQuestions();
     }
+    if (READER && CARDS) app.kept = new Kept(app.savedText, showKept);
     buildToc();
     wireUi();
     wireSettings();
@@ -3086,6 +3693,9 @@ async function start() {
     app.t = 1;
     if (SHOW_UI) showStep(first);
     update();
+  } else if (EMBED) {
+    showStill();
+    requestAnimationFrame(frame);
   } else {
     go(first);
     app.from = stepView(first);                          // no camera travel on the first picture
@@ -3112,10 +3722,10 @@ async function start() {
       if (app.dirty) { app.dirty = false; update(); }       // thumbnails borrowed the scene
       let visible = 0;
       for (const u of model.units) if (u.node.visible) visible++;
-      return { frame: pipe.frames, step: app.plan.steps[i].src.id, t: app.t, visible, pale: model.units.filter((u) => u.node.visible && u.pale > 0.5).length, moving: app.state.moving, trails: app.state.trails.length, ghosts: seeThrough(i, app.t).map((ui) => model.units[ui].id), rings: locatorOf(i).rings.length, share: locatorOf(i).share,
+      return { frame: pipe.frames, step: app.plan.steps[i].src.id, t: app.t, visible, pale: model.units.filter((u) => u.node.visible && u.pale > 0.5).length, moving: app.state.moving, trails: app.state.trails.length, ghosts: seeThrough(i, app.t).map((ui) => model.units[ui].id), rings: locatorOf(i).rings.length, share: locatorOf(i).share, lens: lensOf(i) && { ...Object.fromEntries(['x', 'y', 'r', 'times', 'reach'].map((k) => [k, +lensOf(i)[k].toFixed(3)])), shows: lensOf(i).shows.map((ui) => model.units[ui].id), there: +lensShows().toFixed(3) },
         named: calloutsOf(i).list.map((c) => c.text), labels: labelSprites.filter((x) => x.visible && x.material.opacity > 0.02).map(labelBox), cables: model.units.filter((u) => u.cable && u.node.visible).map((u) => ({ id: u.id, shown: u.grown, ends: cableEnds(u), shapes: u.tube.parts.map((x, k) => ({ colour: x.colour, plug: !!x.plug, of: x.geo.index.count, drawn: Math.min(x.geo.index.count, x.geo.drawRange.count), box: (x.geo.boundingBox || (x.geo.computeBoundingBox(), x.geo.boundingBox)).getSize(new THREE.Vector3()).toArray(), mid: x.geo.boundingBox.getCenter(new THREE.Vector3()).toArray(), seen: u.meshes[k].visible })) })) };
     },
-    steps: () => app.plan.steps.map((s, i) => ({ index: i, id: s.src.id, chapter: s.src.chapter, chapterTitle: chapterTitle(s.src.chapter), title: s.src.title || '', status: s.src.status || 'proposed', flags: (s.src.flags || []).length, serious: seriousFlags(s.src).length, units: s.own.length, shows: s.names.map((g) => g.text), optional: chapterOptional(s.src.chapter) !== null, words: readingWords(s.src), ...s.timing })),
+    steps: () => app.plan.steps.map((s, i) => ({ index: i, id: s.src.id, chapter: s.src.chapter, chapterTitle: chapterTitle(s.src.chapter), title: s.src.title || '', status: s.src.status || 'proposed', flags: (s.src.flags || []).length, serious: seriousFlags(s.src).length, empty: emptyIn3D(s), units: s.own.length, shows: s.names.map((g) => g.text), optional: chapterOptional(s.src.chapter) !== null, words: readingWords(s.src, turnHint(i)), ...s.timing })),
     problems: () => app.plan.problems,
     hints: () => app.plan.hints,
     /** Counts for the whole manual: total, approved, proposed, doubts (proposed steps with a serious flag). */
@@ -3156,10 +3766,12 @@ async function start() {
         index: i, number: i + 1, total: app.plan.steps.length, id: src.id, chapter: src.chapter, chapterTitle: chapterTitle(src.chapter),
         optional: cond !== null, condition: cond || '',     // a step of an optional chapter, and when that chapter is built
         title: src.title || '', text: src.text || '', status: src.status || 'proposed', approved,
-        doubts: (approved ? [] : seriousFlags(src)).map((d) => ({ key: d.key, label: d.label, text: d.text.charAt(0).toUpperCase() + d.text.slice(1) })),
+        turn: turnHint(i),                                  // what to say about turning the assembly over; '' for nothing
+        doubts: (approved ? [] : seriousFlags(src)).map((d) => ({ key: d.key, label: d.label, text: doubtText(d) })),
         parts: partsList(app.plan, i).map((r) => rowInfo(r, thumb)),
         tools: (src.tools || []).map(toolName),
         notes: (src.notes || []).map((n) => ({ kind: n.kind || 'note', text: n.text || '' })),
+        empty: emptyIn3D(app.plan.steps[i]),                // the first picture belongs where the 3D view is, as on the page
         pictures: picturesOf(src),
         links: linksOf(src),
       };
@@ -3212,6 +3824,8 @@ async function start() {
     undo, redo,
     text: () => app.write(app.doc),
     history: () => ({ past: app.past.length, future: app.future.length, asking: !!app.asking, saving: !!app.saving, following: !!app.files, mtime: app.baseMtime }),
+    /** What a tool lays over the picture afterwards (a mark, a caption): boxes [left, top, right, bottom] in screen pixels. The close-up keeps clear of them. */
+    keepFree(boxes) { app.laidOver = boxes; app.lenses.clear(); },
     /** Id of the unit drawn at a canvas position (CSS pixels), or null: reads the id buffer of the frame on screen. */
     unitAt(x, y) { const ui = pipe.pick(x, y); return ui >= 0 && model.units[ui] ? model.units[ui].id : null; },
     /** How a part stands now against its place in the CAD: the 16 numbers of the move, column after column, in CAD axes and mm. */
@@ -3221,4 +3835,5 @@ async function start() {
   });
 }
 
-start().catch(fail);
+// A kept manual whose files did not all come from the web site is opened again, from the device. "app" is there by now: start() waits for the steps first
+start().then(() => { remember('renewed', null); if (app.kept) app.kept.start().catch((e) => console.warn('kept: ' + e)); }, async (e) => { if (!(READER && CARDS && await takeCopy()) && !(await renewed(e))) fail(e); });

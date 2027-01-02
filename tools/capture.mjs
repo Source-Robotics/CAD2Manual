@@ -12,6 +12,10 @@
 //                          end    1: everything seated, this step's parts in the accent colour
 //     --view <x,y,z>     look from this direction (CAD axes, from the parts to the camera) instead of the steps' own
 //                        views, to try a view before a rule or "Use this view" stores it; what is framed stays
+//     --pictures <kind>  shaded, or line: black lines on white with the new parts light grey, for paper. The names of
+//                        the files then end in -line                     (default shaded)
+//     --lang <code>      the texts in another of the "languages" of the steps file, "de": the labels in the picture, and with
+//                        --ui the page. The names of the files then end in -de, before -line      (default: as it is written)
 //     --size <WxH>       picture size in pixels                          (default 1600x1000)
 //     --ss <n>           supersampling per axis, 1..4                    (default 2)
 //     --out <dir>        output folder                                   (default <data>/captures)
@@ -33,13 +37,15 @@
 //
 // Fails (exit code 1) on any console error, page error, failed request, error in the steps file,
 // software rendering is only warned about. Every picture is checked not to be empty.
-// Files: <out>/<number>_<step id>_<time>.png, <out>/sheet_<n>.png, <out>/capture.json (what was done).
+// Files: <out>/<number>_<step id>_<time>.png, <out>/sheet_<n>.png, <out>/capture.json (what was done). With --pictures line
+// "-line" stands before .png, and with --lang the code of the language before that.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createServer, listen, buildPlayer } from '../player/serve.mjs';
 import { launch } from './browser.mjs';
+import { manualIn } from './language.mjs';
 
 
 // ------------------------------------------------------------------ options
@@ -51,7 +57,7 @@ function die(msg) { console.error('capture: ' + msg); process.exit(1); }
 
 if (has('help') || has('h')) { const top = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split(/\r?\n/); console.log(top.slice(0, top.findIndex((l) => !l.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(0); }
 { // an option this tool does not know stops it: left unsaid, "--step 5" would draw every step
-  const VALUE = ['data', 'steps', 'only', 'chapter', 't', 'view', 'size', 'ss', 'out', 'tile', 'cols', 'per-sheet'], FLAG = ['sheet', 'sheet-only', 'ui', 'mobile', 'review', 'verify', 'strict', 'headed'];
+  const VALUE = ['data', 'steps', 'only', 'chapter', 't', 'view', 'pictures', 'size', 'ss', 'out', 'tile', 'cols', 'per-sheet', 'lang'], FLAG = ['sheet', 'sheet-only', 'ui', 'mobile', 'review', 'verify', 'strict', 'headed'];
   for (let i = 0; i < argv.length; i++) {
     const n = argv[i].startsWith('--') ? argv[i].slice(2) : null, key = n?.split('=')[0];
     if (n !== null && VALUE.includes(n)) i++;
@@ -68,6 +74,8 @@ const size = wh(opt('size', '1600x1000'), 'size');
 const tile = wh(opt('tile', '480x360'), 'tile');
 const view = opt('view', null) === null ? null : opt('view', '').split(',').map((x) => (x.trim() === '' ? NaN : Number(x)));
 if (view && !(view.length === 3 && view.every(Number.isFinite) && Math.hypot(...view) > 1e-6)) die(`--view wants a direction in CAD axes, for example 1,-1,0.6, got "${opt('view', '')}"`);
+const kind = opt('pictures', 'shaded');
+if (!['shaded', 'line'].includes(kind)) die(`--pictures is shaded or line, got "${kind}"`);
 const ss = Math.min(4, Math.max(1, parseFloat(opt('ss', '2')) || 2));
 const cols = Math.max(1, parseInt(opt('cols', '5'), 10));
 const perSheet = Math.max(1, parseInt(opt('per-sheet', '20'), 10));
@@ -77,6 +85,9 @@ const ui = has('ui');
 const times = opt('t', sheetOnly ? 'start' : 'start,end').split(',').map((s) => s.trim()).filter(Boolean);
 for (const t of times) if (!['start', 'mid', 'end'].includes(t) && !(parseFloat(t) >= 0 && parseFloat(t) <= 1)) die(`--t: "${t}" is not start, mid, end or a number from 0 to 1`);
 if (!fs.existsSync(path.join(data, stepsFile))) die(`no steps file ${path.join(data, stepsFile)}`);
+let spoken = { query: '', suffix: '', notes: [] };
+if (has('lang')) try { spoken = manualIn(JSON.parse(fs.readFileSync(path.join(data, stepsFile), 'utf8')), path.join(data, stepsFile), opt('lang', '')); } catch (e) { die(e.message); }
+const ending = spoken.suffix + (kind === 'line' ? '-line' : '');
 
 // ------------------------------------------------------------------ the player must be built and current
 {
@@ -112,7 +123,7 @@ const t0 = Date.now();
 const browser = await launch(die, { headless: !has('headed') });
 const { server, url } = await listen(createServer({ data, readOnly: true }));
 const errors = [];
-const report = { steps: stepsFile, data, out: outDir, size, ss, times, files: [], sheets: [], problems: [], warnings: [] };
+const report = { steps: stepsFile, data, out: outDir, pictures: kind, size, ss, times, files: [], sheets: [], problems: [], warnings: [...spoken.notes] };
 let failed = null;
 
 async function openPage(viewport, query, context = {}) {
@@ -166,7 +177,7 @@ async function waitCanvas(page, vp) {
 
 try {
   fs.mkdirSync(outDir, { recursive: true });
-  const query = ui ? `capture=1&ui=1&ss=${ss}${has('review') ? '&review=1' : ''}` : `capture=1&ss=${ss}`;
+  const query = (ui ? `capture=1&ui=1&ss=${ss}${has('review') ? '&review=1' : ''}` : `capture=1&ss=${ss}`) + (kind === 'line' ? '&pictures=line' : '') + spoken.query;
   const mobile = ui && has('mobile') ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {};
   const { page } = await openPage(sheetOnly ? tile : size, query, mobile);
   const info = await page.evaluate(() => window.__player.info());
@@ -196,7 +207,7 @@ try {
   if (!sheetOnly) {
     for (const s of chosen) for (const tn of times) {
       const r = await shot(page, s, tn, ui);
-      const file = path.join(outDir, `${num(s)}_${safe(s.id)}_${safe(tn)}.png`);
+      const file = path.join(outDir, `${num(s)}_${safe(s.id)}_${safe(tn)}${ending}.png`);
       fs.writeFileSync(file, r.png);
       report.files.push({ file, step: s.id, t: +r.t.toFixed(4), visible: r.visible, moving: r.moving, coverage: +r.coverage.toFixed(4), seeThrough: (r.ghosts || []).length });
     }
@@ -244,7 +255,7 @@ try {
         }
       }, [part, `${stepsFile}: steps ${part[0].n} to ${part[part.length - 1].n} of ${all.length}, time ${times.join(', ')}`]);
       await sheetPage.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
-      const file = path.join(outDir, `sheet_${String(n).padStart(2, '0')}.png`);
+      const file = path.join(outDir, `sheet_${String(n).padStart(2, '0')}${ending}.png`);
       await sheetPage.screenshot({ path: file, fullPage: true, type: 'png' });
       report.sheets.push(file);
     }

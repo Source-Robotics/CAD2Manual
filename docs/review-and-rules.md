@@ -53,8 +53,8 @@ The smaller entries in the `Review` part of the panel are hints: an assumption, 
 Each question then says `applied`, or `not applied` with the reason. An answer that made the plan worse somewhere else is
 marked, with the steps that got a new doubt. `No choice` takes an answer back.
 
-Free text is only understood where the question asks for it: a new name, chapter names, the part something is done after.
-For everything else write a rule.
+Free text is only understood where the question asks for it: a new name, chapter names, the part something is done after
+(not a screw; for that write a rule). For everything else write a rule.
 
 ## Quick changes
 
@@ -111,8 +111,17 @@ The notes a rule writes count as your own word and are marked `confirmed`. When 
 shows that source, and the note stays unconfirmed until you tick it.
 
 Every rule comes back in `plan_report.json` as `applied` or `not applied` with a reason, and what was not applied is printed
-too. A rule is never passed over in silence, and one that cannot be followed leaves the plan as it was. When the file itself is not
-valid JSON, nothing is written, and the message names the line.
+too. A rule is never passed over in silence, and one that cannot be followed leaves the plan as it was. A field with a misspelt
+name is named as well, and the rest of its rule is followed:
+
+```text
+RULE FIELD NOT KNOWN (rules.json #7): "warnings" is no field of a step rule (did you mean "warning"?), so it was not followed
+```
+
+Only a `cable` rule, or one with such a field inside its `pictures`, `links`, `closeup` or `held off`, comes back as `not applied`.
+
+`why` is for your reasons. A field that starts with `_` or `//` is a remark of yours, and the planner passes over it. When the file
+itself is not valid JSON, nothing is written, and the message names the line.
 
 ### The turntable, finished with rules
 
@@ -168,9 +177,10 @@ The plan now has 27 steps. Go through them once, approve them, and the manual is
 ### Every kind of rule
 
 The turntable has no covers, no heat-set inserts, no motor with a driver board of its own and no screw whose head had to be guessed. The
-rules for those come back as `not applied` there, and so does `no lesson`, because the planner put nothing before the board. They are
-shown with the turntable's parts all the same. `accept` and `overlap meant` need a mark to take away. On the turntable you get one with the second `build` rule below: the spindle is then `NOT HELD` until the pulley
-is on.
+rules for those come back as `not applied` there, and so do `no lesson`, because the planner put nothing before the board, and
+`thread as drawn`, because no screw is drawn thinner than its name. They are shown with the turntable's parts all the same. `accept` and
+`overlap meant` need a mark to take away. On the turntable you get one with the second `build` rule below: the spindle is then
+`NOT HELD` until the pulley is on.
 
 Order and grouping:
 
@@ -205,7 +215,7 @@ What a step says and shows:
 | Rule | What it does |
 |---|---|
 | `{ "rule": "name", "file": "GT2 pulley 60T", "name": "large pulley" }` | what the manual calls a part. With `"unit"` instead of `"file"` only this copy |
-| `{ "rule": "step", "part": "Controller board", "title": "...", "text": "...", "tools": ["tweezers"], "note": "...", "warning": "...", "pictures": [...], "links": [...], "view": [0, 0, 1], "from": [-1, 0, 0] }` | one or more of these. `from` is the side the part comes from, in CAD axes; it is shown even when that way is not free, with the usual mark. `"away": 40` beside it says how far out the part starts, in millimetres: for a nut that starts inside a housing. `path` instead of `from` is a way in with corners: the points the part goes through, start first, as offsets from its place in millimetres. `"path": [[0, 0, 60], [0, -4, 0]]` brings it straight down 4 mm beside its place and then moves it over. The planner measures every stretch. `"held off": { "units": ["shaft-1"], "by": [0, 0, 5] }` beside `from` is for parts that are held beside their place while the others of the step go in, and are let down at the end, for example a shaft that is lifted until it is over its hole. `view` is the side the reader looks from. For `pictures` and `links` see [below](#your-own-photos) |
+| `{ "rule": "step", "part": "Controller board", "title": "...", "text": "...", "tools": ["tweezers"], "note": "...", "warning": "...", "pictures": [...], "links": [...], "view": [0, 0, 1], "from": [-1, 0, 0], "closeup": true, "turn": "..." }` | one or more of these. `from` is the side the part comes from, in CAD axes; it is shown even when that way is not free, with the usual mark. `"away": 40` beside it says how far out the part starts, in millimetres: for a nut that starts inside a housing. `path` instead of `from` is a way in with corners: the points the part goes through, start first, as offsets from its place in millimetres. `"path": [[0, 0, 60], [0, -4, 0]]` brings it straight down 4 mm beside its place and then moves it over. The planner measures every stretch. `"held off": { "units": ["shaft-1"], "by": [0, 0, 5] }` beside `from` is for parts that are held beside their place while the others of the step go in, and are let down at the end, for example a shaft that is lifted until it is over its hole. `view` is the side the reader looks from. For `pictures` and `links` see [below](#your-own-photos), for `closeup` and `turn` [here](#the-close-up-and-turning-the-assembly-over) |
 | `{ "rule": "cable", "id": "motor-power", "name": "Motor cable", "on": "Controller board-1", "points": [...] }` | a cable to draw in the picture, explained [below](#cables) |
 | `{ "rule": "cover", "links": [...], "tips": [...], "view": [-1, 0, 0.5], "note": "..." }` | what the first page of the manual shows besides the parts: links to the project, and tips of your own under those for using the page. `view` is the side the finished machine is seen from in the picture of that page, in CAD axes as in a `step` rule; the video and the PDF use the same picture. Without it the machine is seen from the usual side. `note` is a notice of one or two sentences at the top of that page and of the help, for example that the manual is a first version; the page shows it, the video and the PDF do not |
 | `{ "rule": "accept", "part": "Spindle", "flag": "NOT HELD", "why": "it sits tight in the bearings" }` | the step is right as it is: the mark goes, and your reason and what was measured stay as a note. `"show": false` leaves the note out |
@@ -258,7 +268,7 @@ What a step says and shows:
 With `"mounted": true` the action stands after the last step that carries the part: here after the finished head is on the
 plate, and not after the spindle went into its bearings on the bench. With `"when": "first"` instead of `after` it belongs to
 the preparation at the start, and `"show": ["motor with bracket"]` shows those modules in the picture. An action also takes `tools`,
-`note`, `warning`, `pictures`, `links` and `view`, as a step does. Beside `view`, `"look_at": "Controller board"` (or a list of
+`note`, `warning`, `pictures`, `links`, `view` and `turn`, as a step does. Beside `view`, `"look_at": "Controller board"` (or a list of
 parts) says what the picture frames: without it a step without parts shows the whole machine as it stands.
 
 `"arrange": "row"`, beside `show` and `view`, puts what `show` names side by side in one line, in that order and all turned the same
@@ -289,6 +299,24 @@ An optional chapter can take the place of such a chapter: a tool where a cover p
 
 While the optional chapter is built, the parts of the other chapter are not in the picture and not in the way. The picture
 of the finished machine, on the first page and in the list of manuals, shows what everybody builds.
+
+### The close-up and turning the assembly over
+
+Two things the page decides by itself. Both stand in the `step` rule when you want it otherwise:
+
+```json
+{ "rule": "step", "part": "Controller board", "closeup": false, "turn": "Lay it on its back, on a soft cloth." }
+```
+
+- **The close-up.** Where the new parts are small in the picture, a round picture in a free corner shows their place enlarged, as it
+  happens, with a ring round the place. Of several equal screws it shows one that can be seen. It never covers what comes in, its way or a label, nor a mark that the PDF or the video puts on the picture;
+  where no corner is free, or the place itself is hidden behind another part, it is left out. It goes while a reader turns the picture by hand. `"closeup": false` leaves it out, `true`
+  also shows it when the parts are not that small, and `{ "units": ["Controller board-1"] }` says which parts it shows. They have to be
+  in the picture of that step.
+- **Turning it over.** When a step is seen from below and the one before in the same chapter was not, the page says so beside the step
+  number, and again when the view is back on top. The first part on an empty bench lies as the picture shows it: nothing is said there,
+  nor where the picture only looks from below at parts that come down from above, or at cables that are laid. The PDF and the video say it too. `"turn": false` leaves it out at that step only, and
+  a text is shown instead of the page's own. If such a hint is wrong, the `view` of the step is often what should change.
 
 ### Parts that are taken out again
 
@@ -327,7 +355,7 @@ A cable is usually not in the CAD, and yet the reader has to know where it goes.
 ```json
 { "rule": "cable", "id": "motor-power", "name": "Motor cable, 20 cm", "label": "to the motor",
   "colour": "#c8372d", "d": 4, "on": "Controller board-1",
-  "points": [[-46, 0, 20], [-46, 0, 60], [0, 0, 90], [60, 0, 90]] },
+  "points": [[-46, 0, 20], [-46, -20, 45], [0, -42, 45], [50, -30, 40]] },
 { "rule": "step", "part": "Controller board", "cables": ["motor-power"] }
 ```
 
@@ -414,6 +442,10 @@ or like another part with `"colour": { "like": "Base plate-1" }`. `join` makes o
 Every fix needs its `why`. The ids of the parts never change, so rules, approved steps and edits keep their hold. The top of
 `tools\patch_model.py` describes every field.
 
+An approved step keeps its text. If it names the size of a screw you replaced, correct the text yourself, or set the step back to
+proposed and plan again. When none of the screws of a step has the size its text names, the planner says so, and so do `--update`,
+`make_web.mjs` and `make_pdf.mjs`.
+
 ## Planning again: what is kept
 
 Plan as often as you like. The planner reads your steps, answers and rules, and
@@ -423,7 +455,9 @@ Plan as often as you like. The planner reads your steps, answers and rules, and
   the planner decide again` on the step ends that;
 - carries your **texts, notes, tools and views** over to the new step with the same parts;
 - prints every edit it could not keep (`EDIT LOST`), with the reason;
-- copies the old file to `history\` before it writes. To go back, copy one of those files over `steps.json`.
+- keeps the [languages](languages.md) of the manual. A text that comes out different has no translation until it gets a new one;
+- copies the old file to `history\` before it writes. To go back, copy one of those files over `steps.json`. If you then plan again, the
+  planner may say of steps with another place that they were moved; nothing is lost by that.
 
 It writes nothing and says why (exit code 2) when a part would be missing or placed twice, or when a whole chapter of your
 file would vanish without a rule or an answer of yours as the cause. `--accept-lost-chapters` writes anyway. `--fresh` ignores the steps file
@@ -440,7 +474,9 @@ Export the new version and give it to the same manual with `--update`. Look firs
 
 The tool compares the two versions part by part, by shape and place first and by name after that. It lists what is new, gone, moved,
 renamed or of another shape, and takes over what you said: approved and changed steps, rules, answers, corrections and remarks. A rule
-that names a renamed part is written anew. What no longer fits is kept with the reason in `review\put_aside.json`.
+that names a renamed part is written anew, and the links to where you get that part ([`sources`](file-formats.md#stepsjson)) go along
+to its new name. The tool lists them: they may still lead to the old part. What no longer fits is kept with the reason in
+`review\put_aside.json`.
 
 When it is not sure, it asks and changes nothing until you answer:
 
@@ -455,6 +491,8 @@ NOT CERTAIN: 1 question
 Give the same command with `--answer 1=yes`, or with `--yes` to take every proposed answer. `--same "Table hub=Hub v2"` names a pair the
 tool does not find by itself.
 
+[Translations](languages.md#when-a-text-changes) stay as they are, and the command says at its end how many texts have none now.
+
 The version before is kept in `versions\`, with its steps, rules and model. This brings it back:
 
 ```powershell
@@ -465,4 +503,4 @@ Each further `--back` goes one version further back. What stood there is kept to
 `20260131-120000`; `--back 20260131-120000` brings that one. Every version is a whole copy, so delete the old ones in `versions\`
 that you do not need.
 
-Next: [Pictures, video and PDF](pictures-video-pdf.md).
+Next: [Pictures, video and PDF](pictures-video-pdf.md), or the manual in [another language](languages.md).

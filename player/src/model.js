@@ -5,28 +5,41 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { unitMaterial } from './gfx.js';
 import { cableUnits, drawnAlong } from './plan.js';
+import { say } from './lang.js';
 
 // inner ink lines are drawn weaker on units that are full of tiny features
 const INNER_WEIGHT = { pcb: 0.35, belt: 0.5 };
 
 async function fetchJson(url) {
   const r = await fetch(url, { cache: 'no-store' });
-  if (!r.ok) throw new Error(`cannot load ${url}: HTTP ${r.status}`);
+  if (!r.ok) throw new Error(say('cannot load {url}: HTTP {status}', { url, status: r.status }));
   const text = await r.text();
   let json;
-  try { json = JSON.parse(text); } catch (e) { throw new Error(`${url} is not valid JSON: ${e.message}`); }
+  try { json = JSON.parse(text); } catch (e) { throw new Error(say('{url} is not valid JSON: {why}', { url, why: e.message })); }
   return { json, text, mtime: r.headers.get('x-mtime') };
 }
 export { fetchJson };
+
+/**
+ * The model. The web site is asked every time whether it has changed, as it is for the steps: out of the browser's own store it could be
+ * the one of the version before, with other parts in it. What has not changed is not sent again. onProgress: 0 to 1
+ */
+async function fetchModel(url, onProgress) {
+  const r = await fetch(url, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(say('cannot load {url}: HTTP {status}', { url, status: r.status }));
+  const total = Number(r.headers.get('content-length')), parts = [], from = r.body.getReader();
+  let n = 0;
+  for (let x = await from.read(); !x.done; x = await from.read()) { parts.push(x.value); n += x.value.length; if (onProgress && total) onProgress(Math.min(1, n / total)); }
+  return new Blob(parts).arrayBuffer();
+}
 
 /**
  * Returns { scene, cadRoot, units[], byId, parts, bounds }.
  * unit: { index, id, node, meshes[], home (local matrix, CAD mm), file, kind, box [[min],[max]], centre [x,y,z] } in CAD mm.
  */
 export async function loadModel(glbUrl, partsUrl, accent, onProgress) {
-  const loader = new GLTFLoader();
   const [gltf, partsRes] = await Promise.all([
-    loader.loadAsync(glbUrl, (e) => { if (onProgress && e.total) onProgress(Math.min(1, e.loaded / e.total)); }),
+    fetchModel(glbUrl, onProgress).then((bytes) => new GLTFLoader().parseAsync(bytes, '')),
     fetchJson(partsUrl),
   ]);
   const parts = partsRes.json;
@@ -187,7 +200,7 @@ export function addCables(model, doc, accent) {
     if (!model.byId.has(u.cable.on)) continue;
     u.index = model.units.length;
     const t = shapes(u.cable.points, u.cable);
-    const meshes = t.parts.map((x) => new THREE.Mesh(x.geo, unitMaterial(new THREE.Color(x.colour), u.index, x.plug ? 0.6 : 0.15, accent)));
+    const meshes = t.parts.map((x) => new THREE.Mesh(x.geo, unitMaterial(new THREE.Color(x.colour), u.index, x.plug ? 0.6 : 0.15, accent, !x.plug)));
     const node = meshes.length === 1 ? meshes[0] : new THREE.Group().add(...meshes);      // a unit of several colours is a group, like those of the model
     node.name = u.id;
     for (const o of [node, ...meshes]) o.matrixAutoUpdate = false;

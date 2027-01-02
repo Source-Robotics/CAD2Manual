@@ -396,6 +396,14 @@ if (only.includes('pace')) groups.push(async () => {
   ok('it waits while the picture is being turned, and a while after', turning === 3 && (await st(page)).step === 3);
   await page.evaluate(() => window.__player.go(3));
   await settled(page);
+  // a tap on a part shortly before the step would go: its name is read
+  await page.waitForTimeout(await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#next')).getPropertyValue('--wait'))) - 1500);
+  const spot = await page.evaluate(() => { const r = document.querySelector('#gl').getBoundingClientRect(); for (let y = 0.3; y < 0.8; y += 0.03) for (let x = 0.3; x < 0.7; x += 0.03) if (window.__player.unitAt(r.width * x, r.height * y)) return [r.left + r.width * x, r.top + r.height * y]; return null; });
+  await page.mouse.click(...spot);
+  await page.waitForTimeout(5500);
+  ok('and while the name of a part that was tapped is read', (await st(page)).step === 3 && await seen(page, '#pickInfo'), JSON.stringify(await st(page)));
+  await page.evaluate(() => window.__player.go(3));
+  await settled(page);
   await page.click('#setBtn');
   await page.waitForTimeout(6000);
   ok('and while the settings are open: they cover the text of the step', (await st(page)).step === 3 && (await set(page)).rest === 'next' && !(await page.evaluate(() => document.querySelector('#next').classList.contains('waits'))));
@@ -631,7 +639,7 @@ if (only.includes('bench')) groups.push(async () => {
   ok('a small phone: both ways of the cover are whole', both);
   await page.setViewportSize({ width: 1300, height: 860 });
   // another manual on the same address
-  await page.goto(`${url}/?steps=data/named.json&again=d`);
+  await again('d');                                      // it has read the file before the file is written again
   write('named.json', { ...named, title: 'Another one' });
   await again('e');
   ok('another manual on the same address has a place and ticks of its own', (await page.locator('#ccGo').innerText()) === 'Start' && await page.locator('#ccParts li.have').count() === 0);

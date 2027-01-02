@@ -59,6 +59,10 @@
 // A step's camera may carry "up": [x, y, z], a direction in CAD axes that points up on the screen for
 // this step; without it the model's up does. Meant for small bench builds that sit tilted in the machine.
 //
+// A step may carry "closeup": false (never), true (always) or { "units": [ids] } (what it shows): what the author says about the
+// close-up of small parts that the picture has in a corner (closeupOf; lensOf in main.js places it). And "turn": false (say
+// nothing) or a sentence: what the page says about turning the assembly over, instead of what it works out itself (turnOf).
+//
 // A chapter may carry "optional": "<the condition, one sentence>" ("Only if the table is turned by a
 // motor."). It plays at its place like any chapter; readers mark it and its steps as optional and show the condition
 // (optionalOf). Its parts are not shown afterwards because no later chapter has it in its context: that is the writer's
@@ -68,6 +72,7 @@
 // not shown while it is built; readers leave ITS parts out of the picture of the finished machine, which shows what
 // everybody builds (plan.replaced).
 import { lookProblems } from './look.js';
+import { countWords as words, key, say } from './lang.js';
 
 export const CAM_S = 0.8;        // seconds: camera travels to the step's view, the step's parts wait at their start
 export const ENTRY_S = 1.2;      // seconds per parts entry; entries play one after another
@@ -79,14 +84,14 @@ const TRAILS_PER_ENTRY = 12;     // more units than this in one entry share one 
 
 // Serious doubts: a flag that starts with one of these keywords and a colon. Every other flag is minor.
 const SERIOUS_RE = /^(BLOCKED|CANNOT REACH|CLOSED IN|NOT HELD):\s*([\s\S]*)$/;
-const SERIOUS_WORDS = { 'BLOCKED': 'no free way in', 'CANNOT REACH': 'cannot be reached', 'CLOSED IN': 'closed in', 'NOT HELD': 'not held' };
+const SERIOUS_WORDS = { 'BLOCKED': key('no free way in'), 'CANNOT REACH': key('cannot be reached'), 'CLOSED IN': key('closed in'), 'NOT HELD': key('not held') };
 
 /** The serious doubts among a step's flags: [{ key, label, text, flag }]. */
 export function seriousFlags(src) {
   const out = [];
   for (const f of (src && src.flags) || []) {
     const m = typeof f === 'string' ? SERIOUS_RE.exec(f) : null;
-    if (m) out.push({ key: m[1], label: SERIOUS_WORDS[m[1]], text: m[2].trim(), flag: f });
+    if (m) out.push({ key: m[1], label: say(SERIOUS_WORDS[m[1]]), text: m[2].trim(), flag: f });
   }
   return out;
 }
@@ -116,6 +121,50 @@ export function manualState(doc) {
     else { st.proposed++; if (seriousFlags(s).length) st.doubts++; }
   }
   return st;
+}
+
+const PITCHES = new Set([0.2, 0.25, 0.35, 0.4, 0.45, 0.5, 0.6, 0.7, 0.75, 0.8, 1, 1.25, 1.5, 1.75, 2]);
+/** Thread and length in the name of a screw ("M4\u00d712", "DIN912_M3x0.5x12"): [4, 12], or null. named_size() in tools/plan_steps.py reads a name the same way. */
+function sizeOf(name) {
+  const n = String(name || '').replace(/\^.*$/, '').toLowerCase().replace(/\u00d7/g, 'x'), number = (x) => parseFloat(x.replace(',', '.'));
+  const m = /(?:^|[^a-z0-9])m(\d{1,2}(?:[.,]\d)?)(?!\d)((?:\s*[x*_\- ]\s*\d{1,3}(?:[.,]\d+)?)*)/.exec(n) || /^b18[\d.]*m?\s*-\s*(\d{1,2}(?:[.,]\d)?)((?:\s*x\s*\d{1,3}(?:[.,]\d+)?)+)/.exec(n);
+  if (!m) return null;
+  const thread = number(m[1]), rest = (m[2].match(/\d{1,3}(?:[.,]\d+)?/g) || []).map(number);
+  if (rest.length > 1 && PITCHES.has(rest[0]) && rest[0] < 0.5 * thread) rest.shift();
+  return thread >= 1 && thread <= 24 && rest[0] >= 2 && rest[0] <= 300 ? [thread, rest[0]] : null;
+}
+/** The sizes a text names: Map("4 12" -> as it is written). A thread alone (M4) is no size. */
+function sizesIn(text) {
+  const out = new Map();
+  for (const [, , as] of String(text || '').matchAll(/(^|[^a-z0-9])(m\d{1,2}(?:[.,]\d)?(?:\s*[x*\u00d7]\s*\d{1,3}(?:[.,]\d+)?)+)/gi)) { const x = sizeOf(as); if (x && !out.has(x.join(' '))) out.set(x.join(' '), as); }
+  return out;
+}
+
+/**
+ * Steps whose title or text names a screw size that none of their parts has, while a screw with that thread that goes in or comes out
+ * there is not named: the words are older than the screw, as in an approved step after the CAD has changed. [{ n: number of the step, text }]
+ * units: those of parts.json. other_sizes() in tools/plan_steps.py is the same for the planner.
+ */
+export function otherSizes(doc, units) {
+  const names = (doc && doc.names) || {}, byId = new Map(units.map((u) => [u.id, u])), there = new Set(), out = [];
+  const shown = (f) => (Object.prototype.hasOwnProperty.call(names, f) && names[f] && names[f].name) || f, isScrew = (u) => u.kind === 'fastener';
+  const size = (u) => (sizeOf(shown(u.file)) || sizeOf(u.file) || []).join(' ');
+  const beside = new Set(units.filter((u) => !isScrew(u)).flatMap((u) => [shown(u.file), u.file]).filter((n) => !/screw|bolt/i.test(n)).flatMap((n) => [...sizesIn(n).keys(), (sizeOf(n) || []).join(' ')]));      // a standoff M3 x 6, M3_6mm
+  const thread = (x) => x.split(' ')[0], list = (a) => a.join(' and ');
+  ((doc && doc.steps) || []).forEach((s, i) => {
+    const [ins, outs] = [false, true].map((away) => (s.parts || []).filter((p) => (p.out === true) === away).flatMap((p) => p.units || []).map((id) => byId.get(id)).filter(Boolean));
+    const [here, fresh] = [[...ins, ...outs], [...ins.filter((u) => !there.has(u.id)), ...outs]].map((some) => new Set(some.filter(isScrew).map(size).filter(Boolean))), odd = new Map();
+    for (const u of ins) there.add(u.id);
+    for (const f of ['title', 'text']) {
+      const said = sizesIn(s[f]), own = [...fresh].filter((x) => !said.has(x));
+      const wrong = [...said.keys()].filter((x) => !here.has(x) && !beside.has(x) && own.some((y) => thread(y) === thread(x)));
+      if (!wrong.length) continue;
+      const k = JSON.stringify([list(wrong.map((x) => said.get(x))), list(own.filter((y) => wrong.some((x) => thread(x) === thread(y))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((y) => 'M' + y.replace(' ', '\u00d7')))]);
+      odd.set(k, [...(odd.get(k) || []), f]);
+    }
+    for (const [k, fs] of odd) { const [a, b] = JSON.parse(k); out.push({ n: i + 1, text: `its ${fs.join(' and its ')} ${fs.length > 1 ? 'say' : 'says'} ${a}, but its screws are ${b}` }); }
+  });
+  return out;
 }
 
 /** The web pages a step names: [{ url, text, address }], address: as it is printed. Only http and https: anything else is no web page. */
@@ -170,11 +219,11 @@ export function alongWay(points, t) {
 }
 
 /**
- * How many words a reader has to read on the panel of a step, as the reader view shows it: { title, text, doubts, notes, pictures, links }.
+ * How many words a reader has to read on the panel of a step, as the reader view shows it: { title, text, doubts, notes, pictures, links, turn }.
  * A doubt counts with its heading ("Open doubt: cannot be reached"), a note with its kind; an approved step shows no doubts.
+ * turn: what the page says about turning the assembly over (turnOf).
  */
-export function readingWords(src) {
-  const words = (x) => (String(x == null ? '' : x).match(/\S+/g) || []).length;
+export function readingWords(src, turn = '') {
   const doubts = src && src.status !== 'approved' ? seriousFlags(src) : [];
   return {
     title: words(src && src.title), text: words(src && src.text),
@@ -182,6 +231,7 @@ export function readingWords(src) {
     notes: ((src && src.notes) || []).reduce((n, x) => n + (x && x.text ? 1 + words(x.text) : 0), 0),
     pictures: ((src && src.pictures) || []).reduce((n, x) => n + (x && x.file ? 8 + words(x.text) : 0), 0),      // a look at one takes as long as 8 words
     links: linksOf(src).reduce((n, x) => n + words(x.text) + 1, 0),
+    turn: words(turn),
   };
 }
 
@@ -204,6 +254,65 @@ export function coverNote(doc) {
   const n = doc && doc.cover && typeof doc.cover === 'object' ? doc.cover.note : undefined;
   return typeof n === 'string' ? n.trim() : '';
 }
+
+/**
+ * What the author says about the close-up of step i ("closeup"): false: never, true: always, a list of unit indices: these.
+ * null: nothing, the page decides. A part that is not in the picture of the step cannot be shown: the lens would be empty.
+ */
+export function closeupOf(plan, i) {
+  const s = plan.steps[i], c = s.src.closeup;
+  if (c === true || c === false) return c;
+  const list = (c && Array.isArray(c.units) ? c.units : []).map((id) => plan.byId.get(id)).filter((u) => u && (s.own.includes(u.index) || s.home.includes(u.index))).map((u) => u.index);
+  return list.length ? list : null;
+}
+
+/** What is up in the CAD, from parts.json: its "cadUp", else the axis that its matrix turns upright. */
+export function upOf(parts) {
+  const u = parts && parts.cadUp, m = parts && parts.rootMatrix;
+  if (isPoint(u) && len(u) > 1e-6) return u;
+  return Array.isArray(m) && m.length === 16 && len(m.slice(4, 7)) > 1e-9 ? m.slice(4, 7) : [0, 1, 0];
+}
+
+const CLEARLY = 12;                               // degrees over or under the horizon: nearer to it, a step is seen from the side
+
+/**
+ * Does everything that a step puts in come down from above? Then it is worked at from above, also where the picture looks from below, through
+ * what is shown as glass: nobody has to turn anything over for it. Cables have no way in and say nothing: a step that only lays some counts as such a one too.
+ */
+const comesDown = (s, up) => s.entries.every((e) => e.motion === 'lay' || (len(e.from) > 1e-6 && dot(e.from, up) / len(e.from) / len(up) > 0.5));
+
+/** Whether a step is worked at from above (1) or from below (-1), by the side it is seen from. 0: from the side, or it does not matter. */
+function seenFrom(s, up) {
+  const cam = s.src.camera || {}, own = isPoint(cam.up) && len(cam.up) > 1e-6 ? cam.up : up;
+  if (!s.own.length || !isPoint(cam.dir) || !(len(cam.dir) > 1e-6)) return 0;
+  const high = Math.asin(Math.max(-1, Math.min(1, dot(cam.dir, own) / len(cam.dir) / len(own)))) * 180 / Math.PI;
+  return high > CLEARLY ? 1 : high < -CLEARLY && !comesDown(s, own) ? -1 : 0;
+}
+
+/**
+ * What to say about turning the assembly over at step i, '' for nothing. It is said once, where the view changes against the step before that
+ * puts something into the same thing, across chapters too: what a chapter goes on with lies as it was left. After an optional chapter that is
+ * not part of it nobody knows, so it counts as upright, and so does the first part on an empty bench when the picture shows it from the side.
+ * A chapter that stays below says so at its start, because it can be read alone. The author's word wins: "turn" of the step, false or a
+ * sentence. up: what is up in the CAD (see upOf); a step with an up of its own is judged by that.
+ */
+export function turnOf(plan, i, up) {
+  const s = plan.steps[i], said = s.src.turn;
+  if (said === false) return '';
+  if (typeof said === 'string' && said.trim()) return said.trim();
+  const now = seenFrom(s, up), views = (steps) => steps.map((x) => seenFrom(x, up)).filter(Boolean);
+  if (!now) return '';
+  const chapter = plan.steps.filter((x) => x.src.chapter === s.src.chapter && x.own.length), first = chapter[0], there = new Set([...first.home, ...first.shown]), has = (ui) => there.has(ui);
+  const on = plan.steps.slice(0, first.index).filter((x) => x.own.length && (x.own.some(has) || x.home.some(has))), known = on.length && on[on.length - 1].own.some(has);
+  const lay = there.size ? (known ? views(on) : []) : views([first]);
+  const before = [...(lay.length ? lay : [1]), ...views(chapter.slice(0, chapter.indexOf(s)))];
+  if (before[before.length - 1] === now) return now < 0 && s === first && there.size ? say('Still seen from below.') : '';
+  if (now < 0) return say('Seen from below: turn it over, or work underneath.');
+  return before.includes(1) ? say('Seen from above again: turn it back.') : say('Seen from above: turn it over.');
+}
+
+/** The small drawing beside that sentence, the same on paper and in the video as on the page (index.html, #turn): a block, and an arrow that goes over it. */
+export const TURN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 14.5h14V20H5zM4 10.5a8 8 0 0 1 15-2.6M19.6 3.2v5h-5"/></svg>';
 
 export function buildPlan(doc, units, mates = []) {
   const problems = [];
@@ -275,6 +384,9 @@ export function buildPlan(doc, units, mates = []) {
     if (!ch) say('error', src.id, `unknown chapter "${src.chapter}"`);
     const up = src.camera ? src.camera.up : undefined;      // what points up on the screen, in CAD axes
     if (up !== undefined && up !== null && !(Array.isArray(up) && up.length === 3 && up.every(Number.isFinite) && len(up) > 1e-6)) say('warning', src.id, 'camera "up" is not a direction: the model\'s up is used');
+    if (src.turn !== undefined && src.turn !== false && !(typeof src.turn === 'string' && src.turn.trim())) say('warning', src.id, '"turn" is false or a sentence: it is not used');
+    const near = src.closeup, shows = near && Array.isArray(near.units) ? near.units : null;
+    if (near !== undefined && typeof near !== 'boolean' && !(shows && shows.length)) say('warning', src.id, '"closeup" is true, false or { "units": [...] }: it is not used');
     const allowed = [src.chapter, ...((ch && ch.context) || [])];
     for (const c of allowed) if (!listedIn.has(c)) listedIn.set(c, new Uint8Array(n));
     const mine = listedIn.get(src.chapter);
@@ -459,6 +571,11 @@ export function buildPlan(doc, units, mates = []) {
     });
     const ownList = [];
     for (let ui = 0; ui < n; ui++) if (own[ui]) { ownList.push(ui); if (units[ui].cable) continue; mine[ui] = 1; if (firstStep[ui] < 0) firstStep[ui] = i; }
+    for (const id of shows || []) {
+      const u = byId.get(id);
+      if (!u) say('warning', src.id, `unknown unit "${id}" in "closeup"`);
+      else if (!own[u.index] && !home.includes(u.index)) say('warning', src.id, `"closeup" names "${id}", which is not in the picture of this step: it is not shown`);
+    }
     // a chapter that starts from nothing must not open on an empty picture: its first part is there from the start of the step
     if (home.length === shown.length && entries.length && entries[0].motion === 'appear') entries[0].fromStart = true;
 
@@ -521,10 +638,12 @@ export function makeState(n) {
  * out.drawn[ui] is null, or { by: [x,y,z], heldAtStart } for a cable that is drawn along at one end only (see drawnAlong).
  * out.trails holds one segment [x0,y0,z0, x1,y1,z1] (CAD mm) per stretch of a path line still to travel; for parts that are
  * taken out, the stretch from their place to where they are now. Either way the line joins a part and its place.
+ * reach: the parts come from this share of the distance only, on the same ways: for the close-up, where the whole way has no room.
  */
-export function evaluate(plan, i, t, out) {
+export function evaluate(plan, i, t, out, reach = 1) {
   const s = plan.steps[i];
   const U = plan.units;
+  const near = (q) => (reach === 1 ? q : q.map((x) => x * reach));
   out.visible.fill(0); out.fading.fill(0); out.mix.fill(0); out.offset.fill(0); out.spin.fill(0);
   out.fadeAlpha = -1;
   out.trails.length = 0;
@@ -552,20 +671,20 @@ export function evaluate(plan, i, t, out) {
       return;
     }
     if (e.out) {                                  // they are where the step found them, then they leave
-      const there = p < 0.999, mid = p > 0.001 && there;
+      const there = p < 0.999, mid = p > 0.001 && there, from = near(e.from);
       e.units.forEach((ui, j) => {
         out.visible[ui] = there ? 1 : 0;
         out.mix[ui] = 1;
         if (e.motion === 'appear') { if (mid) out.fading[ui] = 1; return; }
         if (p <= 0) return;                       // not its turn yet: it may still be coming in with what it sits on
-        out.offset[ui * 3] = e.from[0] * p; out.offset[ui * 3 + 1] = e.from[1] * p; out.offset[ui * 3 + 2] = e.from[2] * p;
+        for (let k = 0; k < 3; k++) out.offset[ui * 3 + k] = from[k] * p;
         if (e.spin) { out.spin[ui] = -SPIN_TURNS * 2 * Math.PI * p; out.pivot[ui] = e.pivots[j]; }
       });
       if (e.motion === 'appear') { if (mid) out.fadeAlpha = 1 - p; return; }
       if (there && p > 0.004) {                   // the line joins them to the place they left
         if (p < 0.996) out.moving += e.units.length;
         const ends = e.units.length > TRAILS_PER_ENTRY ? [centreOf(U, e.units)] : e.units.map((ui) => U[ui].centre);
-        for (const c of ends) out.trails.push([c[0], c[1], c[2], c[0] + e.from[0] * p, c[1] + e.from[1] * p, c[2] + e.from[2] * p]);
+        for (const c of ends) out.trails.push([c[0], c[1], c[2], c[0] + from[0] * p, c[1] + from[1] * p, c[2] + from[2] * p]);
       }
       return;
     }
@@ -576,7 +695,7 @@ export function evaluate(plan, i, t, out) {
       return;
     }
     const k1 = 1 - p;
-    const rest = wayLeft(e, k1);                  // where the parts are now, then the corners still ahead, then their place
+    const rest = wayLeft(e, k1).map(near);        // where the parts are now, then the corners still ahead, then their place
     const at = rest[0];
     e.units.forEach((ui, j) => {
       out.visible[ui] = 1;

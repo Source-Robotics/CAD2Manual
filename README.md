@@ -24,8 +24,11 @@ through. The same steps also become a video and a printable PDF.
   that nothing holds: the step is marked and says what was measured.
 - **Leaves the decisions to you.** You go through the steps in the browser, answer the planner's questions, move steps and
   parts, or write rules. The plan is made again and keeps what you approved.
-- **Works at the bench.** Readers set a dark or light page, colours, text size and speed. The page can keep the screen on,
-  and it remembers where they stopped.
+- **Works at the bench.** Readers set a dark or light page, colours, text size and speed, search the steps and see small
+  screws close up. The page can keep the screen on, remembers where they stopped, and works without internet when it was
+  kept on the device.
+- **Speaks more than one language.** You or a translator fill in a list of the texts; readers choose the language. The page
+  itself has English and German.
 - **Runs on your computer.** Nothing is uploaded. A finished manual is a folder of static files.
 
 ## Install
@@ -119,9 +122,10 @@ node tools\make_video.mjs --data work\turntable --out work\turntable\out\video
 node tools\make_web.mjs --data work\turntable --title "Turntable" --final
 ```
 
-The third command makes the folder for a web site, `work\turntable\out\web`.
+The third command makes the folder for a web site, `work\turntable\out\web`. `tools\make_clips.mjs` makes a short clip of every
+step, and a single step can stand in a page of your own, such as the documentation.
 
-![Three pages of the PDF: the cover, and four steps with their parts, tools and results](https://github.com/Source-Robotics/CAD2Manual/raw/main/.github/readme/pdf.png)
+![Three pages of the PDF: the cover, and four steps with their parts, tools and results; one has a close-up of a small screw](https://github.com/Source-Robotics/CAD2Manual/raw/main/.github/readme/pdf.png)
 
 Options, sizes and single pictures: [Pictures, video and PDF](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/pictures-video-pdf.md).
 
@@ -138,7 +142,8 @@ Options, sizes and single pictures: [Pictures, video and PDF](https://github.com
   are not tested.
 - Tested on **Windows 11** only. The STEP route uses nothing that is made for Windows, but nobody has tried it elsewhere
   yet.
-- The page, the step texts and the messages are in English.
+- The planner writes the steps in English, and the review page and the messages are in English. Readers can get the manual in
+  [other languages](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/languages.md).
 
 ## Documentation
 
@@ -147,6 +152,7 @@ Options, sizes and single pictures: [Pictures, video and PDF](https://github.com
 | [First manual](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/first-manual.md) | from the CAD file to a plan: what to export, options, what the command prints, what can go wrong |
 | [Review and rules](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/review-and-rules.md) | the review page, questions, every kind of rule, correcting the model, planning again |
 | [Pictures, video and PDF](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/pictures-video-pdf.md) | what each tool makes and its options |
+| [Languages](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/languages.md) | translating a manual, what "checked" means for readers, adding a language for the page |
 | [File formats](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/file-formats.md) | the work folder, `steps.json`, `parts.json`, `rules.json` |
 | [Development](https://github.com/Source-Robotics/CAD2Manual/blob/main/docs/development.md) | how the code is laid out, the tests, how to contribute |
 

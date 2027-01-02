@@ -89,9 +89,10 @@ For example:
 .venv\Scripts\python tools\new_manual.py turntable --go-on --base "Base plate" --up 0,0,1
 ```
 
-`--base none` and `--up none` take back what was said; `--one` and `--apart` take back each other. When an assembly becomes one piece, its
-chapter goes, and with it what you changed or approved there. The command names what was lost that way; the steps file from
-before is in `work\turntable\history\`.
+`--base none` and `--up none` take back what was said; `--one` and `--apart` take back each other. What is inside an assembly of one
+piece cannot be taken apart; take that one apart first. When an assembly becomes one piece, its chapter goes, and with it what you
+changed or approved there. An approved step without parts stays, and its chapter with it: remove it in the review page. The command
+names what was lost that way; the steps file from before is in `work\turntable\history\`.
 
 Other options:
 
@@ -121,7 +122,7 @@ node player\serve.mjs --data work\turntable
 It prints two addresses. `read` is the manual as a reader sees it, `review` is the page to work on it. The port is 8130;
 `--port` takes another one, so you can have several manuals open. With `--read-only` nobody can save. Ctrl+C stops the server.
 
-In the page: arrow keys go forward and back, the space bar plays the step again, `M` opens the contents, `S` the settings
+In the page: arrow keys go forward and back, the space bar plays the step again, `M` opens the contents, `/` searches the steps, `S` opens the settings
 (a dark page, colours, speed and more), `F` is full screen, `0` puts the view back. Drag to turn, scroll to zoom.
 
 The server answers only to this computer. To read the manual on a tablet in your network, name the address of the

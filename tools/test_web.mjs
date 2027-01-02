@@ -73,7 +73,8 @@ const list = (d) => fs.readdirSync(d, { recursive: true, withFileTypes: true }).
 
 if (only.includes('files')) {
   const r = makeWeb(args), files = list(web);
-  ok('the folder holds the page, the steps, the model and the photos that are shown, nothing else', files.join('|') === ['data/model/model.glb', 'data/model/parts.json', 'data/pictures/logo.svg', 'data/pictures/my photos/from the phone.jpg', 'data/pictures/plain.jpg', 'data/steps.json', 'index.html', 'player.js', 'style.css'].join('|'), files.join('|'));
+  const APP = ['apple-touch-icon.png', 'files.json', 'icon-192.png', 'icon-512.png', 'manifest.json', 'sw.js'];      // what is there for a browser that keeps or installs it
+  ok('the folder holds the page, the steps, the model, the photos that are shown, and what a browser needs to keep or install it, nothing else', files.join('|') === [...APP, 'data/model/model.glb', 'data/model/parts.json', 'data/pictures/logo.svg', 'data/pictures/my photos/from the phone.jpg', 'data/pictures/plain.jpg', 'data/steps.json', 'index.html', 'player.js', 'style.css'].sort().join('|'), files.join('|'));
   const all = files.filter((f) => /\.(json|html)$/.test(f)).map((f) => fs.readFileSync(path.join(web, f), 'utf8')).join('\n');
   ok('nothing that is only for the review gets out', !all.includes('SECRET') && !/"(why|edited|pinned|source|confirmed|questions|answers|addedFrom|omitted|corrections)"/.test(all), (/.{40}(SECRET|"why"|"source"|"omitted").{40}/.exec(all) || [''])[0]);
   const s = load(path.join(web, 'data', 'steps.json')), parts = load(at('model', 'parts.json')), newParts = load(path.join(web, 'data', 'model', 'parts.json'));
@@ -81,6 +82,28 @@ if (only.includes('files')) {
   ok('the name and the logo are in the steps file, the name in the page, written safely', s.title === TITLE && s.logo.file === 'pictures/logo.svg' && s.logo.text === 'A company' && fs.readFileSync(path.join(web, 'index.html'), 'utf8').includes('<title>Turntable &lt;1&gt; &amp; &quot;more&quot; \u00b7 assembly manual</title>'));
   const plan = (d, p) => { const m = modelOf(p), x = buildPlan(d, m.units, m.mates); return JSON.stringify(x.steps.map((q) => ({ ...q, src: undefined }))) + JSON.stringify(x.problems); };
   ok('the page plans every step from it as from the work folder', plan(doc, parts) === plan(s, newParts));
+  // keep it on a device, install it
+  const names = load(path.join(web, 'files.json')).files, kept = files.filter((f) => !['sw.js', 'files.json'].includes(f));
+  ok('the list of the files names every file with its size, but not itself and not the worker', Object.keys(names).sort().join('|') === kept.join('|') && kept.every((f) => names[f] === fs.statSync(path.join(web, f)).size), JSON.stringify(names));
+  const head = (d) => fs.readFileSync(path.join(d, 'index.html'), 'utf8'), app = load(path.join(web, 'manifest.json'));
+  ok('a browser that installs it gets its name, a short one that fits under an icon, its own folder and nothing above it', app.name === TITLE && app.short_name === 'Turntable' && app.start_url === './' && app.scope === './' && !('id' in app) && app.display === 'standalone' && [app.background_color, app.theme_color].every((c) => /^#[0-9a-f]{6}$/i.test(c)), JSON.stringify(app));
+  const pixels = (d, f) => { const b = fs.readFileSync(path.join(d, f)); return `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`; };
+  ok('and the icons, each as large as it is said to be; the page names both', app.icons.length === 4 && app.icons.every((i) => pixels(web, i.src) === i.sizes) && ['192x192', '512x512'].every((s) => ['any', 'maskable'].every((p) => app.icons.some((i) => i.sizes === s && i.purpose === p))) && pixels(web, 'apple-touch-icon.png') === '180x180' && head(web).includes('<link rel="manifest" href="manifest.json">') && head(web).includes('<link rel="apple-touch-icon" href="apple-touch-icon.png">'), JSON.stringify(app.icons));
+  const icon = (w, h) => { const b = fs.readFileSync(path.join(web, 'icon-512.png')); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); const f = path.join(scratch, `icon ${w}x${h}.png`); fs.writeFileSync(f, b); return f; };
+  const own0 = path.join(scratch, 'icon');
+  makeWeb({ ...args, out: own0, icon: icon(600, 600) });
+  const with1 = load(path.join(own0, 'manifest.json')).icons, files1 = list(own0);
+  ok('--icon takes the place of all three', JSON.stringify(with1) === '[{"src":"icon.png","sizes":"600x600","type":"image/png"}]' && files1.includes('icon.png') && !files1.some((f) => /^(icon-|apple)/.test(f)) && head(own0).includes('<link rel="apple-touch-icon" href="icon.png">') && 'icon.png' in load(path.join(own0, 'files.json')).files, JSON.stringify([with1, files1]));
+  ok('an icon that is no png, too small, or not square is refused, and nothing is written', refused({ ...args, out: own0, icon: path.join(scratch, 'logo.svg') }).includes('has to be a png') && refused({ ...args, out: own0, icon: path.join(scratch, 'none.png') }).includes('does not exist') && refused({ ...args, out: own0, icon: icon(256, 256) }).includes('at least 512') && refused({ ...args, out: own0, icon: icon(600, 512) }).includes('square') && list(own0).join() === files1.join());
+  makeWeb({ ...args, out: own0 });
+  ok('made again without it, the neutral ones are back and the other one is gone', list(own0).join('|') === files.join('|'));
+  for (const f of APP) fs.rmSync(path.join(own0, f));
+  ok('a folder from before there was any of this is still known as one of this tool, and made again', refused({ ...args, out: own0 }) === '' && list(own0).join('|') === files.join('|'));
+  fs.writeFileSync(path.join(own0, 'icon.psd'), 'x');
+  ok('but not one with a file of somebody else beside them', refused({ ...args, out: own0 }).includes('icon.psd'));
+  const nameless = path.join(scratch, 'nameless');
+  makeWeb({ data, out: nameless });
+  ok('a manual without a name is installed as an assembly manual', load(path.join(nameless, 'manifest.json')).name === 'Assembly manual' && load(path.join(nameless, 'manifest.json')).short_name === 'Assembly', JSON.stringify(load(path.join(nameless, 'manifest.json'))));
   ok('the links of a step are handed on, url and text and nothing more', JSON.stringify(s.steps[1].links) === '[{"url":"https://example.com/docs?a=1&b=2","text":"The driver"},{"url":"https://example.com/home/plain/","text":"example.com/home/plain"}]' && s.steps.filter((x) => x.links).length === 1, JSON.stringify(s.steps[1].links));
   ok('so are the links and tips of the cover, the side its picture is seen from, its notice, and the cables', JSON.stringify(s.cover) === '{"links":[{"url":"https://example.com/parts","text":"Parts list"}],"tips":["Red is power."],"view":[-1,0.5,0.25],"note":"A first version."}' && s.cables.length === 1 && s.cables[0].label === 'to the motor' && s.cables[0]['new part'] === true && s.cables[0].held === true && s.steps[1].cables.join() === 'power'
     && JSON.stringify([s.cables[0].pair, s.cables[0].twist, s.cables[0]['plug at start'], s.cables[0]['plug at end'], s.cables[0]['plug colour'], s.cables[0]['side at start'], s.cables[0]['side at end']]) === '["#22252b",20,[5,6,7],[5,6,9],"#ece8dc",[1,0,0],[0,1,0]]', JSON.stringify([s.cover, s.cables]));
@@ -88,6 +111,13 @@ if (only.includes('files')) {
   ok('GPS is found in both byte orders, and only when there is some', saysWhere(photo(true, false)) && saysWhere(photo(true, true)) && !saysWhere(photo(false, true)) && !saysWhere(JPG));
   const list1 = exif(true, true), text = Buffer.from('<rdf:Description exif:GPSLatitude="45,48.9N"/>');
   ok('it is found in a webp and in a png, far behind in the file, and when it is written as text', saysWhere(webp(list1, 90000)) && saysWhere(png(exif(true, false), 90000)) && saysWhere(Buffer.concat([JPG, text])) && !saysWhere(webp(exif(false, true))) && !saysWhere(png(exif(false, false))) && !saysWhere(Buffer.from('EXIF eXIf Exif\0\0 and no list')));
+  const planned = load(path.join(from, 'steps.json')), k = planned.steps.findIndex((x) => x.text.includes('M4\u00d712'));
+  const sizes = (more) => { fs.writeFileSync(at('sizes.json'), JSON.stringify({ ...planned, steps: planned.steps.map((x, i) => (i === k ? { ...x, ...more(x) } : x)) })); return makeWeb({ ...args, steps: 'sizes.json', out: path.join(scratch, 'sizes') }).notes.filter((n) => n.includes('but its screws are')).join('|'); };
+  const older = (x) => x.replace('M4\u00d712', 'M4\u00d716');
+  ok('a text that names another screw than the step has is reported, one that names both is not', sizes((x) => ({ text: older(x.text), title: 'M4x16 screws' })) === `step ${k + 1}: its title says M4x16, but its screws are M4\u00d712. Correct the words in the review page|step ${k + 1}: its text says M4\u00d716, but its screws are M4\u00d712. Correct the words in the review page`
+    && !sizes((x) => x) && !sizes((x) => ({ text: x.text + ' M4\u00d716 screws work as well.' })) && !sizes(() => ({ text: 'Turn them in.' })), sizes((x) => ({ text: older(x.text) })));
+  const outs = [{ units: ['ISO 4762 M4x10-1'], from: [0, 0, 20], motion: 'slide', out: true }], takenOut = sizes((x) => ({ text: 'Take the M4\u00d710 screw out, then turn these in.', parts: [...x.parts, ...outs] }));
+  ok('... nor one that names a screw the step takes out again', !takenOut && /M4\u00d710, but/.test(sizes(() => ({ text: 'Take the M4\u00d710 screw out, then turn these in.' }))), takenOut);
   ok('the doubt that --final hides is reported with its step', r.notes.some((n) => /1 step\(s\) still have an open doubt.*: 3$/.test(n)), r.notes.join('|'));
   const p = makeWeb({ ...args, final: false }), q = load(path.join(web, 'data', 'steps.json'));
   ok('without --final: still a proposal, with its real doubts, without the hints', manualState(q).proposed === doc.steps.length && manualState(q).doubts === 1 && q.steps[2].flags.length === 1 && p.notes.some((n) => n.includes('not approved')));
@@ -131,6 +161,9 @@ if (only.includes('files')) {
   const mark = { file: 'pictures/firm.svg', text: 'The firm' }, named = made(firm(mark)), instead = made(firm(mark, { title: 'T', logo: args.logo, logoText: 'Another' }));
   ok('the name and the logo of the steps file are taken when none are given', named.title === 'Named' && JSON.stringify(named.logo) === '{"file":"pictures/logo.svg","text":"The firm"}' && instead.title === 'T' && instead.logo.text === 'Another', JSON.stringify([named.logo, instead.logo]));
   ok('that logo has to be a picture in the folder pictures', ['pictures/firm.svg', { file: 'steps.json' }, { file: 'pictures/../steps.json' }, { file: 'pictures/gone.png' }, { file: 'pictures' }].every((x) => refused(firm(x)).includes('logo')));
+  fs.writeFileSync(path.join(scratch, 'text.svg.txt'), 'x');
+  ok('a logo that is not there is not called a wrong kind of file, one of a wrong kind is', refused(firm(mark, { title: 'T', logo: 'my-logo.svg' })) === 'the logo my-logo.svg does not exist' && /my-dark\.png does not exist/.test(refused(firm(mark, { title: 'T', logo: args.logo, logoDark: 'my-dark.png' })))
+    && /text\.svg\.txt cannot be read: it has to be a png, jpg, webp or svg file/.test(refused(firm(mark, { title: 'T', logo: path.join(scratch, 'text.svg.txt') }))), refused(firm(mark, { title: 'T', logo: 'my-logo.svg' })));
   fs.writeFileSync(path.join(scratch, 'firm.jpg'), photo(true, true)); fs.writeFileSync(at('pictures', 'Logo.jpg'), JPG); fs.writeFileSync(at('pictures', 'Big.JPG'), Buffer.concat([JPG, crypto.randomBytes(300000)]));
   const own1 = (file, more = {}) => { fs.writeFileSync(at('one.json'), JSON.stringify({ ...doc, steps: doc.steps.map((x, k) => (k ? { ...x, pictures: [] } : { ...x, pictures: [{ file, text: '' }] })) })); return { ...args, steps: 'one.json', out: path.join(scratch, 'one'), ...more }; };
   ok('a photo that would take the place of the logo is refused, however it is written', ['pictures/Logo.jpg', 'pictures//logo.jpg'].every((f) => refused(own1(f, { logo: path.join(scratch, 'firm.jpg') })).includes('the name the logo gets')));
@@ -166,7 +199,7 @@ if (only.includes('files')) {
   ok('a logo without a name, a logo that is no picture', refused({ ...args, title: '' }).includes('--title') && refused({ ...args, logo: at('steps.json') }).includes('logo'));
   const cli = (...a) => { const c = spawnSync(process.execPath, [path.join(here, 'make_web.mjs'), ...a], { encoding: 'utf8' }); return [c.status, c.stdout + c.stderr]; };
   const good = cli('--data', data, '--out', path.join(scratch, 'cli'), '--title', 'T'), wrong = cli('--data', data, '--titel', 'T'), none = cli(), help = cli('--help');
-  ok('the command line: makes it, names a misspelt option, asks for the manual, explains itself', good[0] === 0 && /\b8 files\b/.test(good[1]) && wrong[0] === 1 && wrong[1].includes('--titel') && none[0] === 1 && none[1].includes('--data') && help[0] === 0 && help[1].includes('--final'), JSON.stringify([good, wrong[1], none[1]]));
+  ok('the command line: makes it, names a misspelt option, asks for the manual, explains itself', good[0] === 0 && /\b14 files\b/.test(good[1]) && wrong[0] === 1 && wrong[1].includes('--titel') && none[0] === 1 && none[1].includes('--data') && help[0] === 0 && help[1].includes('--final'), JSON.stringify([good, wrong[1], none[1]]));
 }
 
 if (only.includes('page')) {

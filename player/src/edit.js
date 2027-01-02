@@ -470,6 +470,7 @@ const EDITS = {
     const ways = d.doc.cables || [], cables = [...new Set(join(p.cables || [], s.cables || []))];
     const gone = new Set(ways.filter((c) => c && cables.includes(c.id)).map((c) => c['instead of']));      // a loose end whose place is taken in the same step now
     if (cables.length) p.cables = cables.filter((id) => !gone.has(id));
+    for (const f of ['turn', 'closeup']) if (p[f] === undefined && s[f] !== undefined) p[f] = s[f];      // the author's word about the page
     if (s.show || p.show) p.show = [...new Set([...(p.show || []), ...(s.show || [])])];
     const edited = [...new Set([...(p.edited || []), ...(s.edited || [])])];
     if (edited.length) p.edited = EDITABLE.filter((f) => edited.includes(f));

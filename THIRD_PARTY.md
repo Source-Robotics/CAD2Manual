@@ -28,6 +28,9 @@ steps and the pictures, videos and PDFs you make are yours; the licence of the t
 | [pywin32](https://github.com/mhammond/pywin32) | 312, Windows only | PSF; the parts used here carry a BSD-style licence of their own | talking to SolidWorks (`tools/sw_extract.py`) |
 | [PyMuPDF](https://github.com/pymupdf/PyMuPDF) | 2.3, optional | AGPL-3.0, or a commercial licence from Artifex | only `tools/print/check_pdf.py`, which checks a finished PDF. No other tool needs it |
 
+`check_pdf.py` and `tools/test_print.mjs` also read the QR codes of a PDF when [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) (Apache-2.0) or
+[opencv-python-headless](https://github.com/opencv/opencv-python) (Apache-2.0) is installed. `tools/test_video.mjs` reads those of a video with zxing-cpp. Neither is needed; without them they say that nobody read the codes.
+
 cadquery-ocp and PyMuPDF bring further packages along, each under its own licence. CAD2Manual does not use them.
 
 ## Node packages
@@ -36,8 +39,8 @@ cadquery-ocp and PyMuPDF bring further packages along, each under its own licenc
 |---|---|---|---|
 | [esbuild](https://esbuild.github.io) | 0.28.2 | MIT | bundles the player; no part of it ends up in the page |
 | [Playwright](https://playwright.dev) | 1.66.1 | Apache-2.0 | drives the headless browser that draws the pictures, the video and the PDF, and runs the tests |
-| [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) | 5.3.0 | GPL-3.0-or-later | fetches an `ffmpeg` program during `npm ci`; `tools/make_video.mjs` runs it |
-| [@ffprobe-installer/ffprobe](https://github.com/SavageCore/node-ffprobe-installer) | 2.1.2 | LGPL-2.1; the package with the Windows program, 5.1.0, GPL-3.0 | brings an `ffprobe` program; `tools/make_video.mjs` checks the finished video with it |
+| [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) | 5.3.0 | GPL-3.0-or-later | fetches an `ffmpeg` program during `npm ci`; `tools/make_video.mjs` and `tools/make_clips.mjs` run it |
+| [@ffprobe-installer/ffprobe](https://github.com/SavageCore/node-ffprobe-installer) | 2.1.2 | LGPL-2.1; the package with the Windows program, 5.1.0, GPL-3.0 | brings an `ffprobe` program; `tools/make_video.mjs` and `tools/make_clips.mjs` check the finished files with it |
 
 These bring 19 small packages along under MIT, ISC, BSD and Apache-2.0; `tools/package-lock.json` lists them.
 

@@ -11,6 +11,8 @@
 //                        for the dark page                                                (default: "dark" of that logo; without
 //                        one the logo stands on a light plate there)
 //     --logo-text <text> what the logo says, for readers who cannot see it                (default: "text" of that logo)
+//     --icon <file>      the picture of the manual on a phone or a desktop where somebody installs it like an app: a square png of
+//                        at least 512 x 512, without transparent places                   (default: a neutral one)
 //     --final            show no "proposal" marks and no open doubts, whatever the steps file says
 //     --serve <port>     then hand the folder out on this computer, to look at it (0 = any free port); Ctrl+C ends it
 //
@@ -21,6 +23,14 @@
 //     data/model/model.glb, data/model/parts.json      the 3D model without shapes that no part uses any more, and of the
 //                                                      parts list only what the page reads
 //     data/pictures/...                                your own photos that a step shows, and the logo
+//     lang/<code>.json, data/lang/<code>.json          for each language in "languages" of the steps file: what the page itself says
+//                                                      in it, and the texts of the manual, those that are still in it (see
+//                                                      player/src/lang.js). Without the second file the language is left out
+//     manifest.json, icon-192.png, icon-512.png,       its name, colours and icons for a browser that offers to install it
+//       apple-touch-icon.png                           (with --icon: icon.png instead of the three)
+//     sw.js, files.json                                for readers who keep the manual on their device, to open it without internet: the
+//                                                      worker that hands it out there, and the list of the files with their sizes.
+//                                                      A page or steps file that you change afterwards is fine: only the names have to be right
 // Nothing else of the work folder goes along. The folder is plain files: any web server can hand it out. A second run makes it
 // again; a folder that holds anything else is left alone.
 //
@@ -30,20 +40,25 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { buildPlayer, createServer, listen, started } from '../player/serve.mjs';
-import { coverNote, coverView, linksOf, manualState, seriousFlags } from '../player/src/plan.js';
-import { OF_A_MANUAL, cleanLook, lookProblems } from '../player/src/look.js';
+import { compared, isCode, languageFor, languageProblems, languagesOf, nameOf, readerTexts, say, speaking, textsToTranslate, word } from '../player/src/lang.js';
+import { coverNote, coverView, linksOf, manualState, otherSizes, seriousFlags } from '../player/src/plan.js';
+import { aboutProblems, readerAbout } from '../player/src/about.js';
+import { GROUNDS, OF_A_MANUAL, THEMES, cleanLook, lookProblems } from '../player/src/look.js';
 import { pictureData } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAGE = ['index.html', 'style.css', 'player.js'];
+const PAGE = ['index.html', 'style.css', 'player.js', 'sw.js'];
+const ICONS = ['icon-192.png', 'icon-512.png', 'apple-touch-icon.png'], OWN_ICON = 'icon.png', LIST = 'files.json', APP = 'manifest.json';
+const BESIDE = [...ICONS, OWN_ICON, LIST, APP];                                   // what else this tool puts beside the page: in one run or another
 const pick = (from, names) => Object.fromEntries(names.filter((n) => from[n] !== undefined).map((n) => [n, from[n]]));
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const isObject = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 
 /** The steps file for readers. Only what the page shows is named here: a field that comes later stays out until it is added. */
-export function readerSteps(doc, { final = false, title = '', logo = null } = {}) {
+export function readerSteps(doc, { final = false, title = '', logo = null, files = null, languages = languagesOf(doc).all.slice(1) } = {}) {
   const steps = doc.steps.map((s) => {
-    const r = pick(s, ['id', 'chapter', 'title', 'text', 'parts', 'camera', 'show', 'places', 'cables', 'tools']);
+    const r = pick(s, ['id', 'chapter', 'title', 'text', 'parts', 'camera', 'show', 'places', 'cables', 'tools', 'closeup', 'turn']);
+    if (isObject(r.closeup)) r.closeup = pick(r.closeup, ['units']);
     if (Array.isArray(s.notes)) r.notes = s.notes.map((n) => pick(n, ['kind', 'text']));
     if (Array.isArray(s.pictures)) r.pictures = s.pictures.map((p) => pick(p, ['file', 'text']));
     if (linksOf(s).length) r.links = linksOf(s).map((x) => pick(x, ['url', 'text']));
@@ -51,7 +66,8 @@ export function readerSteps(doc, { final = false, title = '', logo = null } = {}
     if (r.status !== 'approved') r.flags = seriousFlags(s).map((x) => x.flag);
     return r;
   });
-  const out = { version: doc.version, ...(title ? { title } : {}), ...(logo ? { logo } : {}), model: 'model/model.glb' };
+  const { own } = languagesOf(doc);
+  const out = { version: doc.version, ...(own === 'en' ? {} : { language: own }), ...(languages.length ? { languages } : {}), ...(title ? { title } : {}), ...(logo ? { logo } : {}), model: 'model/model.glb', ...readerAbout(doc, files) };      // files: the CAD file names the model has
   const look = cleanLook(doc.look, OF_A_MANUAL);
   if (Object.keys(look).length) out.look = look;
   const tips = isObject(doc.cover) && Array.isArray(doc.cover.tips) ? doc.cover.tips : [], links = isObject(doc.cover) ? linksOf(doc.cover).map((x) => pick(x, ['url', 'text'])) : [];
@@ -61,6 +77,9 @@ export function readerSteps(doc, { final = false, title = '', logo = null } = {}
   return { ...out, ...pick(doc, ['names']), chapters: (doc.chapters || []).map((c) => pick(c, ['id', 'title', 'context', 'result', 'optional', 'instead of'])), steps,
     ...(Array.isArray(doc.cables) ? { cables: doc.cables.map((c) => pick(c, ['id', 'name', 'd', 'colour', 'pair', 'twist', 'plug at start', 'plug at end', 'plug colour', 'side at start', 'side at end', 'on', 'label', 'label at', 'continues', 'instead of', 'new part', 'held', 'points'])) } : {}) };
 }
+
+/** The table of a manual for readers: of its texts only those that are still said. why: what the one in the work folder has beside them is not for everybody. */
+const readerTable = (table, said) => ({ ...pick(table, ['language', 'name', 'note', 'checked']), texts: Object.fromEntries(Object.entries(table.texts).filter(([k, v]) => said.has(k) && typeof v === 'string')) });
 
 /** parts.json for readers: what the page reads. */
 export function readerParts(parts) {
@@ -117,6 +136,26 @@ export function readerModel(bytes) {
   return Buffer.concat([head, json, mid, ...chunks]);
 }
 
+/** What a browser needs to offer the manual as an app: its name, its own folder and nothing above it, its colours and its icons. */
+function appOf(name, look, icon, language) {
+  const theme = look.theme === 'dark' ? 'dark' : 'light', whole = name || say('Assembly manual'), words = whole.split(/\s+/);
+  let short = '';                                    // under an icon there is room for about 12 letters: the first words that fit
+  for (const w of words) { if ((short + ' ' + w).trim().length > 12) break; short = (short + ' ' + w).trim(); }
+  const icons = icon ? [{ src: OWN_ICON, sizes: `${icon.size}x${icon.size}`, type: 'image/png' }]
+    : [192, 512].flatMap((n) => ['any', 'maskable'].map((purpose) => ({ src: `icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose })));
+  return { ...(language === 'en' ? {} : { lang: language }), name: whole, short_name: short || words[0].slice(0, 12), start_url: './', scope: './', display: 'standalone', background_color: GROUNDS[theme].ground, theme_color: THEMES[theme].panel, icons };
+}
+
+/** The size of an icon: { bytes, size }, or a sentence that says what is wrong with it. */
+function iconOf(file) {
+  if (!fs.existsSync(path.resolve(file))) return `the icon ${file} does not exist`;
+  let b = null;
+  try { b = fs.readFileSync(path.resolve(file)); } catch { /* said below */ }
+  if (!b || b.length < 24 || b.toString('latin1', 1, 4) !== 'PNG') return `the icon ${file} cannot be read: it has to be a png file`;
+  const size = b.readUInt32BE(16), high = b.readUInt32BE(20);
+  return size !== high || size < 512 ? `the icon ${file} is ${size} x ${high}: it has to be square, and at least 512 x 512` : { bytes: b, size };
+}
+
 /** The places on a computer that a text names, each once. A web address is none, with or without its https. */
 function places(text) {
   const web = /https?:\/\/[^\s"<>]+|(?<![\w./\\-])[\w-]+(?:\.[\w-]+)+\/[^\s"<>]*/g;
@@ -124,14 +163,14 @@ function places(text) {
   return [...new Set(text.replace(web, '').match(place) || [])];
 }
 /** Every name and every text in a JSON file, one below the other: as they are read, not as the file writes them. */
-function wordsIn(json) {
+function textsIn(json) {
   const all = [];
   JSON.parse(json, (k, v) => { all.push(k); if (typeof v === 'string') all.push(v); return v; });
-  return all.join('\n');
+  return all;
 }
 
-/** Make the folder. -> { out, files, bytes, packed, notes }. Throws one sentence when it cannot. */
-export function makeWeb({ data, steps = 'steps.json', out = null, title = '', logo = '', logoDark = '', logoText = '', final = false, dist = path.join(here, '..', 'player', 'dist') }) {
+/** Make the folder. -> { out, title, steps, files, bytes, first, languages, notes }. Throws one sentence when it cannot. */
+export function makeWeb({ data, steps = 'steps.json', out = null, title = '', logo = '', logoDark = '', logoText = '', icon = '', final = false, dist = path.join(here, '..', 'player', 'dist') }) {
   const stop = (text) => { throw new Error(text); };
   data = path.resolve(data);
   const stepsPath = path.resolve(data, steps);
@@ -158,16 +197,18 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
     try { was = JSON.parse(fs.readFileSync(path.join(out, 'data', 'steps.json'), 'utf8')); } catch { /* a run that was broken off */ }
     try { ours = fs.readFileSync(path.join(out, 'player.js'), 'latin1').startsWith('/*! CAD2Manual'); } catch { /* not made here */ }
     const shown = [...(was && Array.isArray(was.steps) ? was.steps : []).flatMap((s) => (s && s.pictures) || []), was && was.logo, was && was.logo && { file: was.logo.dark }].filter((p) => p && p.file).map((p) => path.posix.normalize('data/' + p.file));
+    const before = was ? languagesOf(was).all : [], table = /^(data\/)?lang\/([\w-]+)\.json$/;
+    const tongue = (f) => { const [, , code] = table.exec(f) || []; return !!code && before.some((c) => c.split('-')[0] === code.split('-')[0]); };      // the page of a manual in "de-AT" may speak with the table "de"
     const whole = isObject(was) && ('questions' in was || 'answers' in was);      // the steps file of a work folder, not the one for readers
-    const made = new Set([...PAGE, ...(whole ? [] : ['data/steps.json']), 'data/model/model.glb', 'data/model/parts.json', ...shown].map((f) => f.toLowerCase()));
+    const made = new Set([...PAGE, ...BESIDE, ...(whole ? [] : ['data/steps.json']), 'data/model/model.glb', 'data/model/parts.json', ...shown].map((f) => f.toLowerCase()));
     const there = [];                                // every file; a link counts as a file, whatever it leads to
     const list = (dir, name) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (e.isDirectory() && (name || e.name === 'data')) list(path.join(dir, e.name), name + e.name + '/'); else there.push(name + e.name);      // another folder beside data: its name is enough
+        if (e.isDirectory() && (name || e.name === 'data' || e.name === 'lang')) list(path.join(dir, e.name), name + e.name + '/'); else there.push(name + e.name);      // another folder beside these two: its name is enough
       }
     };
     list(out, '');
-    const other = there.filter((f) => !made.has(f.toLowerCase()));
+    const other = there.filter((f) => !made.has(f.toLowerCase()) && (whole || !tongue(f)));
     if (other.length || (there.length && !ours)) stop(`${out} holds something this tool did not make${other.length ? ` (${other.slice(0, 3).join(', ')})` : ''}. Choose a new folder with --out`);
   }
 
@@ -175,12 +216,32 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
   const notes = [];
   const files = new Map([['player.js', null], ['data/steps.json', null]]);      // name in the folder -> bytes. These two are written first: a run that was broken off is known by them
   for (const f of PAGE) { try { files.set(f, fs.readFileSync(path.join(dist, f))); } catch { stop(`the page is not built: ${path.join(dist, f)} is missing`); } }
+  // the languages: what the page says in each, and what somebody has made of the texts of this manual. "de-AT" speaks with the table "de", as in the page
+  const isTable = (t) => isObject(t) && isObject(t.texts), { own, all: wanted } = languagesOf(doc), tables = new Map(), spoken = new Map();
+  const ready = fs.existsSync(path.join(dist, 'lang')) ? fs.readdirSync(path.join(dist, 'lang')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
+  notes.push(...languageProblems(doc));
+  for (const code of wanted) {
+    if (code !== own) {
+      let t = null, why = 'has no "texts"';
+      try { t = JSON.parse(fs.readFileSync(path.join(home, 'lang', code + '.json'), 'utf8').replace(/^\ufeff/, '')); } catch (e) { why = e.code === 'ENOENT' ? 'is missing' : 'cannot be read: ' + e.message; }
+      if (!isTable(t)) { notes.push(`${nameOf(code)} is left out: lang/${code}.json ${why}`); continue; }
+      tables.set(code, t);
+    }
+    const near = languageFor([code], { own: '', all: ready });
+    if (!near) { if (code.split('-')[0] !== 'en') notes.push(`the page itself does not speak ${nameOf(code)} yet: its buttons and labels are English there`); continue; }
+    const bytes = fs.readFileSync(path.join(dist, 'lang', near + '.json'));
+    spoken.set(code, JSON.parse(bytes.toString('utf8')));
+    files.set(`lang/${near}.json`, bytes);
+  }
+  const inOwn = (run) => speaking(spoken.has(own) ? own : 'en', spoken.get(own), null, run);
   const name = String(title || (typeof doc.title === 'string' ? doc.title : '')).trim();
   if (name) {
     const page = files.get('index.html').toString('utf8'), mark = '<title>Assembly manual</title>';
     if (!page.includes(mark)) stop('index.html of the page has no title line to put the name in');
-    files.set('index.html', Buffer.from(page.replace(mark, () => `<title>${esc(name)} \u00b7 assembly manual</title>\n<meta name="description" content="${esc(name)}: step-by-step 3D assembly instructions.">`)));
+    files.set('index.html', Buffer.from(page.replace(mark, () => inOwn(() => `<title>${esc(say('{title} \u00b7 assembly manual', { title: name }))}</title>\n<meta name="description" content="${esc(say('{title}: step-by-step 3D assembly instructions.', { title: name }))}">`))));
   } else notes.push('the manual has no name (--title): it opens without a cover');
+  const picture = icon ? iconOf(icon) : null;
+  if (typeof picture === 'string') stop(picture);
   const where = (bytes, what) => { if (saysWhere(bytes)) notes.push(`${what} says where it was taken (GPS). Save it again without that before you put it online`); };
   let mark = null;
   if (!logo && doc.logo) {                          // the one the steps file names: a photo of the work folder, as those of the steps are
@@ -193,6 +254,7 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
     logoText = logoText || doc.logo.text;
   }
   const takeLogo = (from, to) => {                  // -> its name in the folder
+    if (!fs.existsSync(path.resolve(from))) stop(`the logo ${from} does not exist`);
     const type = path.extname(from).toLowerCase();
     let bytes = null;
     if (['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(type)) { try { bytes = fs.readFileSync(path.resolve(from)); } catch { /* said below */ } }
@@ -201,6 +263,7 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
     files.set('data/' + to + type, bytes);
     return to + type;
   };
+  if (picture) { where(picture.bytes, 'the icon'); files.set(OWN_ICON, picture.bytes); } else for (const f of ICONS) { try { files.set(f, fs.readFileSync(path.join(dist, f))); } catch { stop(`the page is not built: ${path.join(dist, f)} is missing`); } }
   if (logoDark && !logo) stop('a logo for the dark page needs one for the light page too: add --logo');
   if (logo) {
     if (!name) stop('a logo stands on the cover, and only a manual with a name has one: add --title');
@@ -219,35 +282,53 @@ export function makeWeb({ data, steps = 'steps.json', out = null, title = '', lo
     }
   }
   for (const text of lookProblems(doc.look)) notes.push(`${text}: it is left out`);
+  const names = new Set((parts.units || []).map((u) => u.file));      // the CAD file names the model has
+  notes.push(...aboutProblems(doc, names));
+  notes.push(...otherSizes(doc, parts.units || []).map((x) => `step ${x.n}: ${x.text}. Correct the words in the review page`));
   const look = cleanLook(doc.look, OF_A_MANUAL), ground = look.ground === 'page' ? undefined : look.ground;
   // the page is dark from its first moment, not only when the steps file has come; and it knows that it is for readers: no link can turn on the review or show another steps file in it
   const page = files.get('index.html').toString('utf8'), top = '<html lang="en">';
   if (!page.includes(top)) stop('index.html of the page does not start the way it should');
-  files.set('index.html', Buffer.from(page.replace(top, `<html lang="en" data-edition="reader"${look.theme ? ` data-theme="${look.theme}"` : ''}${ground ? ` data-ground="${ground}"` : ''}>`)));
+  const mine = '<link rel="stylesheet" href="style.css">';
+  if (!page.includes(mine)) stop('index.html of the page has no line for its style sheet');
+  files.set(APP, Buffer.from(JSON.stringify(inOwn(() => appOf(name, look, picture, own)), null, 1) + '\n'));
+  files.set('index.html', Buffer.from(page.replace(mine, `<link rel="manifest" href="${APP}">\n<link rel="apple-touch-icon" href="${picture ? OWN_ICON : 'apple-touch-icon.png'}">\n${mine}`).replace(top, `<html lang="${own}" data-edition="reader"${look.theme ? ` data-theme="${look.theme}"` : ''}${ground ? ` data-ground="${ground}"` : ''}>`)));
   const state = manualState(doc);
   if (!final && state.proposed) notes.push(`${state.proposed} of ${state.total} steps are not approved: the page says "proposal". With --final it does not`);
   if (final && state.doubts) notes.push(`${state.doubts} step(s) still have an open doubt, which --final hides: ${doc.steps.map((s, i) => [s, i + 1]).filter(([s]) => s.status !== 'approved' && seriousFlags(s).length).map(([, n]) => n).join(', ')}`);
-  files.set('data/steps.json', Buffer.from(JSON.stringify(readerSteps(doc, { final, title: name, logo: mark }))));
-  files.set('data/model/parts.json', Buffer.from(JSON.stringify(readerParts(parts))));
+  const readers = readerSteps(doc, { final, title: name, logo: mark, files: names, languages: [...tables.keys()] }), written = JSON.stringify(readers), fewer = readerParts(parts);
+  files.set('data/steps.json', Buffer.from(written));
+  files.set('data/model/parts.json', Buffer.from(JSON.stringify(fewer)));
+  // of the translations only what belongs to a text that readers still see
+  const said = new Set([...textsIn(written), ...readerTexts(readers, fewer.units).map((t) => t.text), ...readers.steps.flatMap((s) => seriousFlags(s).map((d) => d.text))]);
+  const languages = [...tables].map(([code, table]) => {
+    files.set(`data/lang/${code}.json`, Buffer.from(JSON.stringify(readerTable(table, said))));
+    const texts = textsToTranslate(readers, fewer.units, code, spoken.get(code), table);
+    return { code, name: nameOf(code), texts: texts.length, missing: compared(texts, table).missing, checked: table.checked === true };
+  });
   files.set('data/model/model.glb', readerModel(fs.readFileSync(glb)));
-  for (const f of ['data/steps.json', 'data/model/parts.json', ...(mark ? [mark.file, mark.dark] : []).filter((f) => f && f.endsWith('.svg')).map((f) => 'data/' + f)]) {
+  for (const f of ['data/steps.json', 'data/model/parts.json', ...languages.map((l) => `data/lang/${l.code}.json`), ...(mark ? [mark.file, mark.dark] : []).filter((f) => f && f.endsWith('.svg')).map((f) => 'data/' + f)]) {
     const text = files.get(f).toString('utf8');
-    for (const hit of places(f.endsWith('.json') ? wordsIn(text) : text)) notes.push(`${f} names a place on a computer: ${hit}`);
+    for (const hit of places(f.endsWith('.json') ? textsIn(text).join('\n') : text)) notes.push(`${f} names a place on a computer: ${hit}`);
   }
+
+  files.set(LIST, Buffer.from(JSON.stringify({ version: 1, files: Object.fromEntries([...files].filter(([f]) => f !== 'sw.js').sort(([a], [b]) => (a < b ? -1 : 1)).map(([f, b]) => [f, b.length])) }, null, 1) + '\n'));      // the browser keeps the worker itself
 
   // ---- write it
   if (fs.existsSync(path.join(out, 'data'))) fs.rmSync(path.join(out, 'data'), { recursive: true, maxRetries: 8, retryDelay: 100 });      // Windows: a virus scanner may still hold a file for a moment
+  fs.rmSync(path.join(out, 'lang'), { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  for (const f of BESIDE) if (!files.has(f)) fs.rmSync(path.join(out, f), { force: true });      // the icons of a run before this one
   for (const [f, bytes] of files) { fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true }); fs.writeFileSync(path.join(out, f), bytes); }
-  const all = [...files.values()], photo = (f) => /\.(png|jpe?g|webp)$/i.test(f);
+  const all = [...files.values()], later = (f) => /\.(png|jpe?g|webp)$/i.test(f) || (/^(data\/)?lang\//.test(f) && !(spoken.has(own) && f.startsWith('lang/'))) || ['sw.js', LIST, APP].includes(f);
   return {
-    out, title: name, steps: state.total, files: [...files.keys()], notes, bytes: all.reduce((n, b) => n + b.length, 0),
-    first: [...files].filter(([f]) => !photo(f)).reduce((n, [, b]) => n + zlib.gzipSync(b).length, 0),      // what a reader loads before the first step, packed as web servers send it
+    out, title: name, steps: state.total, files: [...files.keys()], languages, notes, bytes: all.reduce((n, b) => n + b.length, 0),
+    first: [...files].filter(([f]) => !later(f)).reduce((n, [, b]) => n + zlib.gzipSync(b).length, 0),      // what a reader loads before the first step, packed as web servers send it
   };
 }
 
 if (started(import.meta.url)) {
   const die = (text) => { console.error('make_web: ' + text); process.exit(1); };
-  const VALUE = ['data', 'steps', 'out', 'title', 'logo', 'logo-dark', 'logo-text', 'serve'], FLAG = ['final', 'help'];
+  const VALUE = ['data', 'steps', 'out', 'title', 'logo', 'logo-dark', 'logo-text', 'icon', 'serve'], FLAG = ['final', 'help'];
   const o = {};
   for (let i = 2; i < process.argv.length; i++) {
     const a = process.argv[i], n = a.startsWith('--') ? a.slice(2) : '';
@@ -266,10 +347,13 @@ if (started(import.meta.url)) {
   const why = buildPlayer((m) => console.log('make_web: ' + m));
   if (why) die(why);
   let r;
-  try { r = makeWeb({ data: o.data, steps: o.steps, out: o.out, title: o.title, logo: o.logo, logoDark: o['logo-dark'], logoText: o['logo-text'], final: !!o.final }); } catch (e) { die(e.message); }
+  try { r = makeWeb({ data: o.data, steps: o.steps, out: o.out, title: o.title, logo: o.logo, logoDark: o['logo-dark'], logoText: o['logo-text'], icon: o.icon, final: !!o.final }); } catch (e) { die(e.message); }
   const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
   console.log(`make_web: ${r.title || 'manual without a name'}, ${r.steps} steps: ${r.files.length} files, ${mb(r.bytes)}, in ${r.out}`);
   console.log(`make_web: a reader loads about ${mb(r.first)} before the first step (packed, as web servers send it); photos come with their steps`);
+  for (const l of r.languages) {
+    console.log(`make_web: ${l.name}: ${l.missing.length ? `${l.missing.length} of ${l.texts} texts have no translation and are shown as they are written, the first is ${JSON.stringify(l.missing[0].text)} (${l.missing[0].where[0]})` : `all ${l.texts} texts are translated`}${l.checked ? '' : `. Nobody has checked it ("checked": true in lang/${l.code}.json): the page says so, and offers it instead of opening with it`}`);
+  }
   for (const n of r.notes) console.log('make_web: note: ' + n);
   if (o.serve !== undefined) {
     listen(createServer({ dist: r.out, data: path.join(r.out, 'data'), readOnly: true }), Number(o.serve)).then(({ url }) => console.log(`make_web: look at it: ${url}/   (Ctrl+C ends it)`))

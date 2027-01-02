@@ -8,7 +8,7 @@
   "scripts": {
     "browser": "playwright install --no-shell chromium",
     "browser-libs": "playwright install-deps chromium",
-    "test": "node test_guide.mjs && node test_web.mjs && node test_settings.mjs && node test_edit.mjs && node test_player.mjs"
+    "test": "node test_guide.mjs && node test_web.mjs && node test_settings.mjs && node test_embed.mjs && node test_offline.mjs && node test_edit.mjs && node test_player.mjs && node test_reader.mjs && node test_lang.mjs && node test_picture.mjs && node test_print.mjs && node test_video.mjs && node test_translate.mjs"
   },
   "dependencies": {
     "@ffprobe-installer/ffprobe": "2.1.2",

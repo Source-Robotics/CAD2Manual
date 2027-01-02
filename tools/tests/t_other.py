@@ -33,6 +33,9 @@ TOOLS = os.path.dirname(HERE)
 PROJECT = os.path.dirname(TOOLS)
 sys.path.insert(0, HERE)
 import helpers                                                  # noqa: E402
+sys.path.insert(0, TOOLS)
+import new_manual                                               # noqa: E402
+import plan_steps as ps                                         # noqa: E402
 
 PY = sys.executable
 GREY = (0.6, 0.6, 0.6, 1.0)
@@ -918,6 +921,51 @@ def broken_review_file():
 
 
 @case
+def another_size_in_the_text():
+    """A step whose title or text names a screw size it does not have is named: the words of an approved step are older than its screw.
+    Not when the text names the right screw as well, nor for the size of another part or of a screw that was there before."""
+    for high in ("Standoff_M3_6mm", "Spacer M3-6"):              # a part that is no screw, however its file writes the size
+        q = planned("sizes_beside", *plates(high=high), rules=[{"rule": "step", "part": "M3_12mm", "text": "Turn the screws into the M3\u00d76 standoff."}])
+        need("ANOTHER SIZE" not in q.out, q.out[-1500:])
+    parts, meshes = plates(high="Standoff M3 x 6")
+    p = planned("sizes", parts, meshes)
+    k = p.at("M3_12mm-1")
+    need("M3\u00d712" in p.steps[k]["text"] and "ANOTHER SIZE" not in p.out, "the planner doubts its own words: %s" % p.steps[k]["text"])
+    last = next(s for s in reversed(p.steps) if s is not p.steps[k])
+
+    def with_words(title, text, status="approved", later=None):
+        p.steps[k].update(title=title, text=text, status=status, edited=["title", "text"])
+        last.update(text=later or "Look at it.", edited=["text"])
+        jsave(os.path.join(p.work, "steps.json"), p.doc)
+        q = planned("sizes")
+        need(q.steps[q.at("M3_12mm-1")]["text"] == text, "the words were changed")
+        need(all(new_manual.YOURS.search(x) for x in q.out.splitlines() if "ANOTHER SIZE" in x), "new_manual.py does not pass it on")
+        return re.findall(r"ANOTHER SIZE IN THE TEXT: step \d+ \(.*?\): (.*)", q.out)
+    old = "4 \u00d7 M3\u00d78 screws through the plate."
+    got = with_words("Fasten the plate", old)
+    need(got == ["its text says M3\u00d78, but its screws are M3\u00d712. Its words stay as you approved them: correct them, or set the step back to proposed and plan again"], got)
+    got = with_words("Fasten the plate with M3x8 screws", old.replace("\u00d78", " x 8"), "proposed")
+    need(len(got) == 2 and got[0].startswith("its title says M3x8, but") and got[1].endswith("Correct the words in the review page, or in the rule they come from"), got)
+    for text in ("4 \u00d7 M3\u00d712 screws. M3\u00d78 screws work as well.", "M3\u00d712 up to 16.", "Four M3 screws.", "An M4\u00d78 screw is too thick.", "Turn them into the standoff M3 \u00d7 6."):
+        need(with_words("Fasten the plate", text, later="The M3\u00d78 screws stay loose.") == [], text)
+    steps = [{"parts": [{"units": ["lid", "long"]}]}, {"text": "Take the M3\u00d725 screw out.", "parts": [{"units": ["lid", "long"]}, {"units": ["long"], "out": True}]}]
+    got = ps.other_sizes(steps, {}, {"lid": {"file": "lid", "kind": "part"}, "long": {"file": "M3_20mm", "kind": "fastener"}})
+    need([x[2] for x in got] == ["its text says M3\u00d725, but its screws are M3\u00d720"], "a screw that is moved and then taken out: %s" % got)
+    # screws that are put in for a while, beside others of the same thread: they are in the step that puts them in and in the one that takes them out
+    parts, meshes = plates()
+    more, solids = model_of([("M3_20mm-%d" % (i + 1), "M3_20mm", "fastener", screw(20), (20, y, 17), {}) for i, y in enumerate((3, 27))], "two_plates")
+    for i, u in enumerate(more["units"]):
+        u.update(mesh=len(meshes) + i, treeOrder=20 + i)
+    parts["units"] += more["units"]
+    rules = [{"rule": "action", "title": "Try it", "text": "Take the two M3\u00d725 screws out.", "after": "handle"}, {"rule": "before", "first": "top_plate", "then": "handle"}]
+    for goes_in, comes_out, words in (("Fasten the plate", "Try it", "Two M3\u00d720 screws hold it while you turn in the four short ones."), ("Fit the top plate", "Fasten the plate", "Take the two M3\u00d720 screws out, then turn in the four short ones.")):
+        q = planned("sizes_for_a_while", parts, meshes + solids, rules=rules + [{"rule": "step", "part": "M3_12mm", "title": "Fasten the plate", "text": words},
+                    {"rule": "temporary", "units": ["M3_20mm"], "on": "top_plate-1", "from": [0, 0, 1], "in": goes_in, "out": comes_out}])
+        odd = re.findall(r"ANOTHER SIZE IN THE TEXT: step \d+ \((.*?)\): (.*?)\.", q.out)           # the step that only takes them out is named when its text is older
+        need("RULE NOT APPLIED" not in q.out and odd == [("Try it", "its text says M3\u00d725, but its screws are M3\u00d720")] * (comes_out == "Try it"), q.out[-1500:])
+
+
+@case
 def screws_before_their_plate_are_one_line():
     """A step moved by hand above the plate its screws go through: the check of the order as it stands says so once for the
     four equal screws, not once per screw."""
@@ -1079,6 +1127,23 @@ def first_plan_calibrate():
     p = planned("calibrate", answers={"calibrate:between": said(1, "Flash the firmware")})
     q = p.questions["calibrate:between"]
     need(q["state"] == "not applied" and "after which part" in q["state_note"] and len(p.steps) == 3, q["state_note"])
+    need("cannot be named here: for that write an action rule with \"after\": \"<its CAD file name>\"" in q["state_note"], q["state_note"])
+
+
+@case
+def an_answer_that_names_a_screw():
+    """A screw is no answer to "after which part": the note says so and writes down the rule that does it, and that rule works."""
+    parts, meshes = plates(high="driver_pcb", screws="ISO 7380 M3x12")
+    parts["units"][1]["kind"] = "pcb"
+    p = planned("names_a_screw", parts, meshes)
+    need("calibrate:between" in p.questions, list(p.questions))
+    for words in ("Test the board after the M3\u00d712 screws", "Test the board after the ISO 7380 M3x12 screws"):
+        note = planned("names_a_screw", answers={"calibrate:between": said(1, words)}).questions["calibrate:between"]["state_note"]
+        need("A screw, nut, washer or insert cannot be named here: for that write an action rule with \"after\": \"ISO 7380 M3x12\"" in note, note)
+    p = planned("names_a_screw", rules=[{"rule": "action", "title": "Test the board", "text": "It beeps.", "after": "ISO 7380 M3x12"}])
+    need(p.titles().index("Test the board") == p.at("ISO 7380 M3x12-1") + 1, p.titles())
+    note = planned("names_a_screw", answers={"start:first": said(1, "the M3\u00d712 screws")}).questions["start:first"]["state_note"]
+    need("cannot be named here" in note and "action" not in note, note)
 
 
 @case

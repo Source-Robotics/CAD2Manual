@@ -9,7 +9,11 @@
 /* Before the page is drawn: whoever chose the dark page gets no white flash. main.js does the rest, and all of it where this is not allowed to run. */
 if (!/[?&]capture=1/.test(location.search)) {
   var d = document.documentElement, s = {}, t, g;
-  try { s = JSON.parse(localStorage.getItem('manual.settings')) || s; } catch (e) { /* nothing is remembered: the look of the manual */ }
+  if (/[?&]embed=1/.test(location.search)) {      /* one step in another web page: nothing that this browser remembers, only what the address asks for */
+    d.dataset.embed = '';
+    t = /[?&]theme=(light|dark|auto)(&|$)/.exec(location.search);
+    if (t) s = { theme: t[1], ground: 'page' };
+  } else try { s = JSON.parse(localStorage.getItem('manual.settings')) || s; } catch (e) { /* nothing is remembered: the look of the manual */ }
   t = s.theme || d.dataset.theme || 'light'; g = s.ground || d.dataset.ground || 'page';
   if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   d.dataset.theme = t === 'dark' ? 'dark' : 'light';
@@ -25,7 +29,7 @@ if (!/[?&]capture=1/.test(location.search)) {
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
     <div id="crumb"><span id="docName" hidden></span><span id="chapName"></span></div>
-    <div id="rvBar" hidden>
+    <div id="rvBar" hidden data-review>
       <span id="rvMsg" role="status"></span>
       <button id="rvUndo" type="button" class="icon" disabled aria-label="Undo" title="Undo (Ctrl+Z)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L3.5 9.5 8 14M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/></svg>
@@ -40,6 +44,7 @@ if (!/[?&]capture=1/.test(location.search)) {
     <button id="setBtn" class="icon" type="button" aria-label="Settings" title="Settings (S)" aria-expanded="false" aria-controls="settings" inert>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.1 14.6a1.6 1.6 0 0 0 .3 1.7l.1.1a1.9 1.9 0 1 1-2.7 2.7l-.1-.1a1.6 1.6 0 0 0-2.7 1.1v.2a1.9 1.9 0 0 1-3.9 0v-.1a1.6 1.6 0 0 0-2.8-1.1l-.1.1a1.9 1.9 0 1 1-2.7-2.7l.1-.1a1.6 1.6 0 0 0-1.1-2.7h-.2a1.9 1.9 0 0 1 0-3.9h.1a1.6 1.6 0 0 0 1.1-2.8l-.1-.1a1.9 1.9 0 1 1 2.7-2.7l.1.1a1.6 1.6 0 0 0 2.7-1.1v-.2a1.9 1.9 0 0 1 3.9 0v.1a1.6 1.6 0 0 0 2.8 1.1l.1-.1a1.9 1.9 0 1 1 2.7 2.7l-.1.1a1.6 1.6 0 0 0 1.1 2.7h.2a1.9 1.9 0 0 1 0 3.9h-.1a1.6 1.6 0 0 0-1.4 1.1z" stroke-width="1.7"/><circle cx="12" cy="12" r="3" stroke-width="1.7"/></svg>
     </button>
+    <p id="keptLine" role="status" hidden></p>
     <div id="progress"><div id="progressFill"></div></div>
   </header>
 
@@ -47,6 +52,7 @@ if (!/[?&]capture=1/.test(location.search)) {
 
   <main id="stage">
     <canvas id="gl" tabindex="0" aria-label="3D view of the assembly step"></canvas>
+    <div id="pickInfo" role="status" hidden></div>
     <button id="stagePhoto" type="button" hidden><img alt=""><span></span></button>
     <div id="stageLeft">
       <button id="homeBtn" class="round" type="button" aria-label="Back to the first step" title="Back to the first step">
@@ -57,7 +63,7 @@ if (!/[?&]capture=1/.test(location.search)) {
       </button>
     </div>
     <div id="stageBtns">
-      <button id="qBack" type="button" hidden>Back to the question</button>
+      <button id="qBack" type="button" hidden data-review>Back to the question</button>
       <button id="autoBtn" type="button" hidden>Pause</button>
       <button id="resetView" type="button" hidden>Reset view</button>
       <button id="fsBtn" class="round" type="button" hidden aria-label="Full screen" aria-pressed="false" title="Full screen (F)">
@@ -65,7 +71,6 @@ if (!/[?&]capture=1/.test(location.search)) {
       </button>
     </div>
     <div id="hint" hidden></div>
-    <div id="pickInfo" role="status" hidden></div>
     <div id="notice" hidden><div id="noticeText" role="status"></div><div id="noticeBtns"></div></div>
     <div id="chapterCard" hidden role="dialog" aria-labelledby="ccTitle">
       <div id="ccBox">
@@ -75,6 +80,9 @@ if (!/[?&]capture=1/.test(location.search)) {
         <p id="ccOptional" class="optional" hidden></p>
         <img id="ccPic" alt="">
         <div id="ccCols">
+          <div id="ccLang" hidden><p id="ccLangSay" role="status"></p><div id="ccLangs" role="group" aria-label="Language"></div></div>
+          <p id="ccCheck" class="optional" hidden></p>
+          <p id="ccDate" hidden></p>
           <p id="ccNote" class="optional" hidden></p>
           <div id="ccOnBox" hidden><h3>You were here</h3><p id="ccWas"></p></div>
           <div id="ccLinksBox" hidden><h3>Links</h3><ul id="ccLinks"></ul></div>
@@ -99,8 +107,10 @@ if (!/[?&]capture=1/.test(location.search)) {
     <div id="panelScroll">
       <div id="stepHead">
         <div id="stepNo"><span id="stepNoText"></span><span id="stepMark" hidden>proposed, not checked yet</span></div>
+        <p id="turn" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 14.5h14V20H5zM4 10.5a8 8 0 0 1 15-2.6M19.6 3.2v5h-5"/></svg><span id="turnText"></span></p>
         <p id="stepOpt" class="optional" hidden></p>
         <h1 id="title" tabindex="-1"></h1>
+        <div id="stepNews" hidden></div>
         <p id="text"></p>
         <ul id="links" aria-label="Web pages for this step"></ul>
         <ul id="doubts" aria-label="Open doubts about this step"></ul>
@@ -109,7 +119,8 @@ if (!/[?&]capture=1/.test(location.search)) {
       <ul id="parts" aria-label="Parts for this step"></ul>
       <div id="tools" aria-label="Tools"></div>
       <ul id="notes" aria-label="Notes"></ul>
-      <section id="review" hidden>
+      <div id="stepFoot"><div id="stepTell" hidden></div><div id="stepShare" hidden></div></div>
+      <section id="review" hidden data-review>
         <h2>Review</h2>
         <p id="rvKeeps">When the plan is rebuilt: approved steps keep their content and their place, and so do steps you moved or whose parts you changed. On other steps your title, text, view, notes and tools are kept; their place is not.</p>
         <div id="rvStatus"></div>
@@ -176,7 +187,7 @@ if (!/[?&]capture=1/.test(location.search)) {
     </nav>
   </aside>
 
-  <section id="qView" hidden role="dialog" aria-labelledby="qTitle">
+  <section id="qView" hidden data-review role="dialog" aria-labelledby="qTitle">
     <div id="qHead">
       <h2 id="qTitle" tabindex="-1">Questions for you</h2>
       <span id="qCount"></span>
@@ -197,9 +208,36 @@ if (!/[?&]capture=1/.test(location.search)) {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
+    <form id="find" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
+      <input id="findText" type="search" placeholder="Search the steps" aria-label="Search the steps" title="Search (/)" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+      <button id="findClear" type="button" hidden aria-label="Clear the search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </form>
+    <p id="findSay" role="status"></p>
+    <ul id="found" aria-label="Steps that were found" hidden></ul>
     <div id="toc"></div>
   </nav>
-  <div id="partMenu" hidden role="dialog" aria-labelledby="pmName">
+  <div id="news" hidden role="dialog" aria-modal="true" aria-labelledby="newsTitle">
+    <div id="newsBox">
+      <div id="newsHead"><h2 id="newsTitle" tabindex="-1">What changed</h2>
+        <button class="icon" type="button" aria-label="Close" title="Close (Esc)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <ol></ol>
+    </div>
+  </div>
+  <div id="partFrom" hidden role="dialog" aria-labelledby="partFromName">
+    <div><strong id="partFromName"></strong><small>Where to get it</small>
+      <button class="icon" type="button" aria-label="Close" title="Close (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <ul></ul>
+  </div>
+  <div id="partMenu" hidden data-review role="dialog" aria-labelledby="pmName">
     <div id="pmHead">
       <img id="pmPic" alt="" width="48" height="48">
       <div><strong id="pmName"></strong><small id="pmKind"></small></div>

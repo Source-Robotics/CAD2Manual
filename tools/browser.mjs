@@ -11,14 +11,25 @@ const local = path.join(here, '..', '.cache', 'ms-playwright');
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH && fs.existsSync(local)) process.env.PLAYWRIGHT_BROWSERS_PATH = local;
 
 const PICTURES = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp' };
+/** Is it a png, jpg or webp inside, whatever its name says? A phone photo that was only renamed shows nowhere. */
+const isPicture = (bytes) => { const head = bytes.subarray(0, 12).toString('latin1'); return head.startsWith('\x89PNG') || head.startsWith('\xff\xd8\xff') || (head.startsWith('RIFF') && head.endsWith('WEBP')); };
 /** One of the owner's own pictures of a step ("pictures/<name>.jpg", beside the steps file) as a data: address, for a page that stands alone. */
 export function pictureData(stepsPath, name) {
   const home = path.dirname(path.resolve(stepsPath)), file = path.resolve(home, name), type = PICTURES[path.extname(file).toLowerCase()];
   let bytes = null;
   if (type && file.startsWith(home + path.sep)) { try { bytes = fs.readFileSync(file); } catch { /* said below */ } }
   if (!bytes) throw new Error(`the picture "${name}" of a step cannot be read: it has to be a png, jpg or webp file in the folder of the manual, ${home}`);
-  const head = bytes.subarray(0, 12).toString('latin1');      // a phone photo that was only renamed shows nowhere
-  if (!head.startsWith('\x89PNG') && !head.startsWith('\xff\xd8\xff') && !(head.startsWith('RIFF') && head.endsWith('WEBP'))) throw new Error(`the picture "${name}" of a step is no png, jpg or webp inside, whatever its name says: open it and save it as jpg`);
+  if (!isPicture(bytes)) throw new Error(`the picture "${name}" of a step is no png, jpg or webp inside, whatever its name says: open it and save it as jpg`);
+  return `data:image/${type};base64,${bytes.toString('base64')}`;
+}
+
+/** The logo of a manual as a data: address: a png, jpg or webp file, or an svg. */
+export function logoData(file) {
+  if (!fs.existsSync(file)) throw new Error(`the logo ${file} does not exist`);
+  const type = { ...PICTURES, '.svg': 'svg+xml' }[path.extname(file).toLowerCase()];
+  let bytes = null;
+  if (type) { try { bytes = fs.readFileSync(file); } catch { /* said below */ } }
+  if (!bytes || !(type === 'svg+xml' ? /<svg[\s>]/.test(bytes.toString('utf8')) : isPicture(bytes))) throw new Error(`the logo ${file} cannot be read: it has to be a png, jpg, webp or svg file`);
   return `data:image/${type};base64,${bytes.toString('base64')}`;
 }
 

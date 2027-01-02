@@ -1,4 +1,6 @@
-// Display names and the JSON writer. Names are derived from file names only; nothing is invented.
+// Display names and the JSON writer. Names are derived from file names only; nothing is invented. They come in the language that is
+// spoken (lang.js); the review speaks the one of the steps file.
+import { key, many, named, say } from './lang.js';
 
 /** "M3_8mm" -> "M3x8", "608ZZ.stp" -> "608ZZ", "Part1^Turntable" -> "Part1", "motor_end_cap" -> "motor end cap" */
 export function partName(file) {
@@ -6,19 +8,21 @@ export function partName(file) {
   s = s.replace(/\^.*$/, '');
   const m = /^M(\d+)_(\d+)mm$/i.exec(s);
   if (m) return `M${m[1]}x${m[2]}`;
-  return s.replace(/_/g, ' ').replace(/\s+/g, ' ').trim() || String(file);
+  return named(s.replace(/_/g, ' ').replace(/\s+/g, ' ').trim() || String(file));
 }
 
-const KIND = { fastener: 'screw', insert: 'heat-set insert', pcb: 'circuit board', part: '' };
-export const kindName = (kind) => (kind in KIND ? KIND[kind] : String(kind || ''));
+// the kinds that tools/cad_common.py knows. Any other one is shown as it is written
+const KIND = { fastener: key('screw'), insert: key('heat-set insert'), pcb: key('circuit board'), nut: key('nut'), washer: key('washer'), bearing: key('bearing'), motor: key('motor'), belt: key('belt'), pulley: key('pulley'), coupler: key('coupler'), sensor: key('sensor'), cable: key('cable'), part: '' };
+export const KINDS = Object.values(KIND).filter(Boolean);
+export const kindName = (kind) => named(Object.hasOwn(KIND, kind) ? KIND[kind] : String(kind || ''));
 
 /** "hex-2.5" -> "2.5 mm hex key", "ph-1" -> "PH1 cross-head screwdriver"; anything else is shown as written */
 export function toolName(tool) {
   const m = /^hex-(\d+(?:\.\d+)?)$/i.exec(tool);
-  if (m) return `${m[1]} mm hex key`;
+  if (m) return say('{size} mm hex key', { size: +m[1] });
   const ph = /^ph-?(\d)$/i.exec(tool);
-  if (ph) return `PH${ph[1]} cross-head screwdriver`;
-  return String(tool).replace(/[-_]/g, ' ');
+  if (ph) return say('PH{size} cross-head screwdriver', { size: ph[1] });
+  return named(String(tool).replace(/[-_]/g, ' '));
 }
 
 /**
@@ -37,17 +41,17 @@ export function toolName(tool) {
  * name and kind are the two lines of a parts row, line is both in one, phrase and origin are for use inside a sentence.
  */
 export function subAssembly(chapter, number, count) {
-  const parts = `${count} part${count === 1 ? '' : 's'}`;
+  const parts = many(count, '{n} part', '{n} parts');
   const result = chapter && typeof chapter.result === 'string' ? chapter.result.replace(/\s+/g, ' ').trim() : '';
   const no = Number.isInteger(number) && number > 0 ? number : 0;
   if (result) {
     const name = result.charAt(0).toUpperCase() + result.slice(1);
-    return { named: true, name, kind: `built on the bench \u00b7 ${parts}`, line: `${name}, built on the bench: ${parts}`, phrase: `the ${result}`, origin: 'built on the bench' + (no ? ` in chapter ${no}` : ''), parts };
+    return { named: true, name, kind: `${say('built on the bench')} \u00b7 ${parts}`, line: say('{name}, built on the bench: {parts}', { name, parts }), phrase: say('the {thing}', { thing: result }), origin: no ? say('built on the bench in chapter {n}', { n: no }) : say('built on the bench'), parts };
   }
   const title = String((chapter && chapter.title) || '').replace(/\s*\(on the bench\)\s*$/i, '').trim();
-  const name = no ? `Sub-assembly from chapter ${no}` : 'Sub-assembly';
-  const quoted = title ? `\u201c${title}\u201d` : '';
-  return { named: false, name, kind: (quoted ? quoted + ' \u00b7 ' : '') + parts, line: `${name}${quoted ? ', ' + quoted : ''}: ${parts}`, phrase: 'the ' + name.charAt(0).toLowerCase() + name.slice(1), origin: quoted, parts };
+  const name = no ? say('Sub-assembly from chapter {n}', { n: no }) : say('Sub-assembly');
+  const quoted = title ? say('\u201c{title}\u201d', { title }) : '';
+  return { named: false, name, kind: (quoted ? quoted + ' \u00b7 ' : '') + parts, line: `${name}${quoted ? ', ' + quoted : ''}: ${parts}`, phrase: no ? say('the sub-assembly from chapter {n}', { n: no }) : say('the sub-assembly'), origin: quoted, parts };
 }
 
 /**
@@ -55,7 +59,7 @@ export function subAssembly(chapter, number, count) {
  * the lines of the steps that were edited and a text comparison of before and after stays useful.
  *   - indent and line ends are those of the loaded file (as the planner writes it);
  *   - a step whose content is unchanged is written with the very lines it was loaded from (the planner writes 0.0 where
- *     JavaScript would write 0), and so is everything before and after the steps;
+ *     JavaScript would write 0), and so is everything before and after the steps but the lines that were changed;
  *   - the result is read back and compared with the document before it is used; if that fails, or the file has another
  *     layout (lists on one line, as stringifySteps writes them), the plain form is written instead.
  */
@@ -71,7 +75,13 @@ export function writerFor(text, doc) {
   try { gen = plain(doc).split('\n'); } catch { return stringifySteps; }
   if (gen.length !== orig.length) return stringifySteps;
   const finish = (s) => s.replace(/\n/g, eol) + (body.endsWith('\n') ? eol : '');
-  const same = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
+  const asLoaded = (now, was, lines) => {      // the lines before and after what was changed, as they were loaded
+    const n = Math.min(now.length, was.length);
+    let a = 0, z = 0;
+    while (a < n && now[a] === was[a]) a++;
+    while (z < n - a && now[now.length - 1 - z] === was[was.length - 1 - z]) z++;
+    return [...lines.slice(0, a), ...now.slice(a, now.length - z), ...lines.slice(lines.length - z)];
+  };
   const stepsLine = indent + '"steps": [';
   const start = gen.indexOf(stepsLine);
   const kept = new WeakMap();                  // step object -> { json, lines }: how it was loaded
@@ -95,7 +105,7 @@ export function writerFor(text, doc) {
       const s0 = g.indexOf(stepsLine);
       if (s0 < 0) return finish(simple);
       const head = g.slice(0, s0 + 1);
-      const out = same(head, frame.head) ? frame.headOrig.slice() : head;
+      const out = asLoaded(head, frame.head, frame.headOrig);
       let at = s0 + 1;
       d.steps.forEach((s, k) => {
         const n = plain(s).split('\n').length;
@@ -104,8 +114,7 @@ export function writerFor(text, doc) {
         else out.push(...g.slice(at, at + n));
         at += n;
       });
-      const tail = g.slice(at);
-      out.push(...(same(tail, frame.tail) ? frame.tailOrig : tail));
+      out.push(...asLoaded(g.slice(at), frame.tail, frame.tailOrig));
       const built = out.join('\n');
       if (JSON.stringify(JSON.parse(built)) === JSON.stringify(d)) return finish(built);
     } catch { /* fall through to the plain form */ }

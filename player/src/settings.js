@@ -1,11 +1,12 @@
 // The settings of the page: the panel behind the wheel, and what the browser remembers of it. It stands in the place of the step's
 // text, so that the 3D picture and the buttons are seen while their colours are tried. look.js knows what may be set.
 import { BUTTON_COLOURS, PART_COLOURS, cleanLook, inkOn } from './look.js';
+import { say } from './lang.js';
 
 const KEY = 'manual.settings';
 const NS = 'http://www.w3.org/2000/svg';
 /** A small drawing of one line. Made without HTML text: a strict web server does not allow that in a script. */
-const icon = (d) => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); s.append(p); return s; };
+export const icon = (d) => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', d); s.append(p); return s; };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 /** What this browser remembers: what its reader has chosen, for all manuals of this address, also where one of them says the same by itself.
@@ -41,34 +42,43 @@ const write = (e, text) => { if (e.textContent !== text) e.textContent = text; }
 export class SettingsPanel {
   /**
    * box: the element it is built in. hooks: now() the settings that count; own() what the reader has chosen; take(own) that and
-   * nothing else; change(name, value); close(); why: { awake }: a function, why it cannot be done here ('' when it can);
+   * nothing else; change(name, value); close(); language: { all: [[code, what it calls itself]], now(), take(code), says() } or nothing where there is one only;
+   * keep: the manual on this device (offline.js), or nothing where that is not offered; why: { awake }: a function, why it cannot be done here ('' when it can);
    * refused(): the browser said no to the screen; still(): the reader's device asks for less movement; taken(colour): do parts of the model have this colour; forAll() and forAllOpen():
    * review mode only, hand the look on to every reader, and is there anything to hand on
    */
   constructor(box, hooks) {
     this.box = box;
     this.hooks = hooks;
+    this.build();
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hooks.close(); e.preventDefault(); e.stopPropagation(); } });
+  }
+
+  /** Everything in the panel, in the language of now. Once more when that changes: what the controls show comes with draw(). */
+  build() {
+    const { box, hooks } = this, top = box.scrollTop;
     this.fields = [];
-    const head = el('div'), h = el('h2', null, 'Settings'), x = el('button', 'icon');
+    box.replaceChildren();
+    const head = el('div'), h = el('h2', null, say('Settings')), x = el('button', 'icon');
     head.id = 'setHead'; h.id = 'setTitle'; h.tabIndex = -1;
-    x.type = 'button'; x.id = 'setClose'; x.setAttribute('aria-label', 'Close the settings'); x.title = 'Close (Esc)';
+    x.type = 'button'; x.id = 'setClose'; x.setAttribute('aria-label', say('Close the settings')); x.title = say('Close (Esc)');
     x.append(icon('M6 6l12 12M18 6L6 18'));
     x.addEventListener('click', () => hooks.close());
     head.append(h, x);
-    box.append(head, el('h3', null, 'Look'),
-      this.words('theme', 'Page', [['light', 'Light'], ['dark', 'Dark'], ['auto', 'Like my device']]),
-      this.words('ground', '3D background', [['page', 'Like the page'], ['light', 'Light'], ['dark', 'Dark']]),
-      this.colours('buttons', 'Buttons', BUTTON_COLOURS, true),
-      this.colours('parts', 'New parts in a step', PART_COLOURS, false, (now) => (hooks.taken(now.parts) ? 'Some parts of this manual have this colour anyway: another one tells new from old better.' : '')),
-      this.words('old', 'Parts that are there already', [['solid', 'As they are'], ['pale', 'Pale']]),
-      this.words('text', 'Text size', [[1, 'Normal'], [1.15, 'Large'], [1.3, 'Larger']]),
-      el('h3', null, 'Playing a step'),
-      this.words('speed', 'Speed', [[0.5, '\u00bd \u00d7', 'Half speed'], [1, '1 \u00d7', 'Normal speed'], [1.5, '1\u00bd \u00d7', 'One and a half times as fast'], [2, '2 \u00d7', 'Twice as fast']],
-        () => (hooks.still() ? 'Your device asks for less movement: steps do not play here, they are shown finished.' : '')),
-      this.words('end', 'When a step has played', [['stop', 'Stop'], ['again', 'Play it again'], ['next', 'Go on']],
-        (now) => (now.end === 'again' && hooks.still() ? 'Your device asks for less movement: nothing is played again.' : now.end !== 'next' ? '' : hooks.forAll ? 'Only for readers: in the review every step waits for you.' : 'After the time it takes to read the step. A new chapter waits for you.')),
-      el('h3', null, 'At the bench'),
-      this.toggle('awake', 'Keep the screen on', () => (hooks.refused() ? 'The browser did not allow it. A phone that saves battery says no.' : 'While this page is open and in front, up to an hour after your last touch.')));
+    box.append(head, ...(hooks.language ? [this.languages(hooks.language)] : []), el('h3', null, say('Look')),
+      this.words('theme', say('Page'), [['light', say('Light')], ['dark', say('Dark')], ['auto', say('Like my device')]]),
+      this.words('ground', say('3D background'), [['page', say('Like the page')], ['light', say('Light')], ['dark', say('Dark')]]),
+      this.colours('buttons', say('Buttons'), BUTTON_COLOURS, true),
+      this.colours('parts', say('New parts in a step'), PART_COLOURS, false, (now) => (hooks.taken(now.parts) ? say('Some parts of this manual have this colour anyway: another one tells new from old better.') : '')),
+      this.words('old', say('Parts that are there already'), [['solid', say('As they are')], ['pale', say('Pale')]]),
+      this.words('text', say('Text size'), [[1, say('Normal')], [1.15, say('Large')], [1.3, say('Larger')]]),
+      el('h3', null, say('Playing a step')),
+      this.words('speed', say('Speed'), [[0.5, '\u00bd \u00d7', say('Half speed')], [1, '1 \u00d7', say('Normal speed')], [1.5, '1\u00bd \u00d7', say('One and a half times as fast')], [2, '2 \u00d7', say('Twice as fast')]],
+        () => (hooks.still() ? say('Your device asks for less movement: steps do not play here, they are shown finished.') : '')),
+      this.words('end', say('When a step has played'), [['stop', say('Stop')], ['again', say('Play it again')], ['next', say('Go on')]],
+        (now) => (now.end === 'again' && hooks.still() ? say('Your device asks for less movement: nothing is played again.') : now.end !== 'next' ? '' : hooks.forAll ? 'Only for readers: in the review every step waits for you.' : say('After the time it takes to read the step. A new chapter waits for you.'))),
+      el('h3', null, say('At the bench')),
+      this.toggle('awake', say('Keep the screen on'), () => (hooks.refused() ? say('The browser did not allow it. A phone that saves battery says no.') : say('While this page is open and in front, up to an hour after your last touch.'))), ...(hooks.keep ? [this.keeping(hooks.keep)] : []));
     const end = el('div');
     end.id = 'setEnd';
     if (hooks.forAll) {
@@ -85,9 +95,24 @@ export class SettingsPanel {
       this.before = was ? null : own;
       hooks.take(was || {});
     });
-    end.append(this.back, el('p', 'setSay', 'Your settings stay in this browser. Nothing is sent anywhere.'));
+    end.append(this.back, el('p', 'setSay', say('Your settings stay in this browser. Nothing is sent anywhere.')));
     box.append(end);
-    box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hooks.close(); e.preventDefault(); e.stopPropagation(); } });
+    box.scrollTop = top;
+  }
+
+  /** The language of the page and the manual. It is not about the look: "Back to normal" leaves it as it is. */
+  languages(l) {
+    const row = el('div', 'setWords wrap');
+    for (const [code, name] of l.all) {
+      const o = el('label'), i = el('input');
+      i.type = 'radio'; i.name = 'set-language'; i.value = code;
+      i.addEventListener('change', () => { if (i.checked) l.take(code); });
+      this.fields.push(() => { i.checked = l.now() === code; });
+      o.lang = code;
+      o.append(i, el('span', null, name));
+      row.append(o);
+    }
+    return this.field(say('Language'), row, l.says);
   }
 
   /** note: a function of the settings that count -> a sentence under the choice, or '' */
@@ -123,9 +148,9 @@ export class SettingsPanel {
     const dot = (l, hex) => { l.style.setProperty('--dot', hex); l.style.setProperty('--dot-ink', inkOn(hex)); };
     for (const [word, hex] of options) {
       const l = el('label'), i = el('input');
-      l.title = word;
+      l.title = say(word);
       i.type = 'radio'; i.name = 'set-' + name; i.value = hex;
-      i.setAttribute('aria-label', word);
+      i.setAttribute('aria-label', say(word));
       i.addEventListener('change', () => { if (i.checked) this.change(name, hex); });
       this.fields.push((now) => { i.checked = now[name] === hex; });
       dot(l, hex);
@@ -135,13 +160,13 @@ export class SettingsPanel {
     if (!free) return this.field(legend, row, note);
     const l = el('label', 'own'), i = el('input'), t = el('span');
     i.type = 'color';
-    i.setAttribute('aria-label', `${legend}: a colour of your own`);
+    i.setAttribute('aria-label', say('{what}: a colour of your own', { what: legend }));
     i.addEventListener('input', () => this.change(name, i.value));
     this.fields.push((now) => {
       const own = !options.some(([, hex]) => hex === now[name]);
       if (document.activeElement !== i || i.value !== now[name]) i.value = now[name];
       l.classList.toggle('none', !own);
-      t.textContent = own ? now[name] : 'Other \u2026';
+      t.textContent = own ? now[name] : say('Other \u2026');
       if (own) dot(l, now[name]);
     });
     l.append(t, i);
@@ -172,6 +197,28 @@ export class SettingsPanel {
     return l;
   }
 
+  /** The manual itself on this device. It is no setting: it belongs to this one manual, and "Back to normal" does not touch it. */
+  keeping(keep) {
+    const box = el('div', 'setKeep'), w = el('span', null, say('Keep this manual on this device')), p = el('p', 'setSay'), b = el('button'), bar = el('div', 'setPart'), fill = el('div');
+    w.id = 'set-word-keep'; p.id = 'set-say-keep'; b.id = 'set-keep'; b.type = 'button';
+    b.setAttribute('aria-describedby', `${w.id} ${p.id}`);
+    for (const [k, v] of [['role', 'progressbar'], ['aria-labelledby', w.id], ['aria-valuemin', '0'], ['aria-valuemax', '100']]) bar.setAttribute(k, v);
+    bar.append(fill);
+    b.addEventListener('click', () => { if (!isOff(b)) keep.press(); });
+    box.append(w, b, p, bar);
+    this.fields.push(() => {
+      const now = keep.says(), part = Math.round((now.part || 0) * 100);
+      p.setAttribute('aria-live', now.part === null ? 'polite' : 'off');      // how far it is, is not read out several times a second
+      write(p, now.text);
+      write(b, now.word);
+      off(b, now.off);
+      bar.hidden = now.part === null;
+      bar.setAttribute('aria-valuenow', String(part));
+      fill.style.width = part + '%';
+    });
+    return box;
+  }
+
   change(name, value) { this.before = null; this.hooks.change(name, value); }
 
   /** Every control shows what counts now. */
@@ -180,7 +227,7 @@ export class SettingsPanel {
     for (const f of this.fields) f(now);
     const any = Object.keys(this.hooks.own()).length > 0;
     if (any) this.before = null;
-    this.back.textContent = this.before ? 'Bring my settings back' : 'Back to normal';
+    this.back.textContent = this.before ? say('Bring my settings back') : say('Back to normal');
     off(this.back, !any && !this.before);
     if (this.all) off(this.all, !this.hooks.forAllOpen());
   }

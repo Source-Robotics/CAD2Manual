@@ -1,5 +1,6 @@
 // What a reader can set, and the sums behind the colours. Nothing here touches the page: the tools (make_web.mjs) and the tests
 // use it as well. settings.js shows the panel, main.js puts a look on the 3D picture, style.css holds the colours of the two themes.
+import { key } from './lang.js';
 
 /** Every setting: what it may be, and what it is when nobody has said anything. */
 export const SETTINGS = {
@@ -128,11 +129,11 @@ export function lookOf(set, device = false) {
 
 // ------------------------------------------------------------------ colours to choose from
 export const BUTTON_COLOURS = [
-  ['Orange', '#f26b1d'], ['Green', '#1b7f4b'], ['Teal', '#37c6a5'], ['Light blue', '#91bcd6'], ['Blue', '#1f6fd6'],
-  ['Navy', '#143952'], ['Purple', '#6e5e9b'], ['Pink', '#c7327c'], ['Dark grey', '#3a3f4b'],
+  [key('Orange'), '#f26b1d'], [key('Green'), '#1b7f4b'], [key('Teal'), '#37c6a5'], [key('Light blue'), '#91bcd6'], [key('Blue'), '#1f6fd6'],
+  [key('Navy'), '#143952'], [key('Purple'), '#6e5e9b'], [key('Pink'), '#c7327c'], [key('Dark grey'), '#3a3f4b'],
 ];
 /** Bright ones only: the black lines stay visible on them, and none looks like a part of metal or black plastic. */
 export const PART_COLOURS = [
-  ['Orange', '#ff7a1a'], ['Yellow', '#ffc52e'], ['Green', '#3fbf62'], ['Teal', '#25bfa3'], ['Blue', '#3d8bff'],
-  ['Purple', '#a07bff'], ['Pink', '#ff5fa8'],
+  [key('Orange'), '#ff7a1a'], [key('Yellow'), '#ffc52e'], [key('Green'), '#3fbf62'], [key('Teal'), '#25bfa3'], [key('Blue'), '#3d8bff'],
+  [key('Purple'), '#a07bff'], [key('Pink'), '#ff5fa8'],
 ];

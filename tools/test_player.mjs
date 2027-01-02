@@ -288,6 +288,15 @@ try {
   await phoneMore.goBack();
   await phoneMore.waitForFunction(() => document.querySelector('#settings').hidden, null, { timeout: 5000 });
   ok('phone: the back button closes the settings, and the step stays', /#step=base-030$/.test(phoneMore.url()) && (await st(phoneMore)).id === 'base-030' && await depth() === d0);
+  await phoneMore.locator('#setBtn').tap();
+  await phoneMore.waitForFunction(() => !document.querySelector('#settings').hidden);
+  await phoneMore.locator('#prev').tap();
+  const d2 = await depth();
+  await phoneMore.reload();
+  await phoneMore.waitForFunction((d) => window.__player && window.__player.ready && window.navigation.currentEntry.index === d, d0, { timeout: 15000 }).catch(() => {});
+  await phoneMore.waitForTimeout(300);
+  ok('phone: loaded again with the settings open, their entry goes too: the back button does not lead to the step of that time', d2 === d0 + 1 && await depth() === d0 && /#step=base-020$/.test(phoneMore.url()) && (await st(phoneMore)).id === 'base-020', JSON.stringify([d0, d2, await depth(), phoneMore.url()]));
+  await phoneMore.locator('#next').tap();
   await phoneMore.locator('#menuBtn').tap();
   await phoneMore.locator('#toc h3 > button').nth(1).tap();
   await phoneMore.waitForFunction((d) => !document.querySelector('#chapterCard').hidden && document.querySelector('#drawer').hidden && window.navigation.currentEntry.index === d + 1, d0, { timeout: 5000 });      // the entry of the contents is the card's now
@@ -325,7 +334,8 @@ try {
   await settled(page);
   const sb = await page.locator('#stage').boundingBox();
   const nb = await page.locator('#next').boundingBox();
-  ok('phone: 3D view keeps most of the screen', sb.height / 844 >= 0.55, `stage ${Math.round(sb.height)} of 844 px = ${(sb.height / 8.44).toFixed(0)}%`);
+  const line = await page.locator('#manualState').boundingBox(), view = sb.height + (line ? line.height : 0);      // the line about proposals is gone once the steps are approved
+  ok('phone: 3D view keeps most of the screen', view / 844 >= 0.55, `stage ${Math.round(view)} of 844 px = ${(view / 8.44).toFixed(0)}%`);
   ok('phone: Next is on screen and thumb-sized', nb.y + nb.height <= 844 && nb.height >= 44, `y ${Math.round(nb.y)}..${Math.round(nb.y + nb.height)}`);
   ok('phone: opened at the hash step', (await st(page)).id === 'top-020');
   await page.locator('#next').tap();

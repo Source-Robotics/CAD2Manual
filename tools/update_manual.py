@@ -37,9 +37,12 @@ the reason, in <work>/review/put_aside.json.
   review/answers.json       by the part the question was about
   review/remarks.json       by the parts of the step; each remark points to the step that has them now
   steps.json                approved steps, steps changed by hand and edited fields, see RE-PLANNING in plan_steps.py. An edit
-                            of a step that gained or lost parts stays with it when at least half of the parts are the same
+                            of a step that gained or lost parts stays with it when at least half of the parts are the same.
+                            Where to get a part ("sources") goes along to the new name of its file, and the report asks to look at it
   the other files in review/ are copied, but not the pictures of the steps (capture.json, sheet_*.png)
   pictures/                 your own photos and drawings are copied as they are
+  lang/                     the translations stay where they are and belong to no version: each one is found by the text it translates, so
+                            one file serves the manual before and after, on the way back too. What has no translation now is said at the end
 The report is printed, and kept as update_report.json and logs/update.log.
 """
 import copy
@@ -910,7 +913,7 @@ def carry_rules(names, m, rules, frame, rep):
             continue
         what, n, split, bad = rule_name(i, r), copy.deepcopy(r), {}, None
         gone_all, also = [], []
-        for k in ("first", "then", "unit", "file", "part", "base") + (("after",) if r["rule"] == "action" else ()):
+        for k in ("first", "then", "unit", "file", "part", "base", "on") + (("after",) if r["rule"] == "action" else ()):
             if not isinstance(r.get(k), str) or (k == "base" and r[k].strip().lower() in modules and r[k] not in names.u0):
                 continue
             got = names.ref(r[k], sentence=r["rule"] == "start")
@@ -923,7 +926,7 @@ def carry_rules(names, m, rules, frame, rep):
                 bad = "%s is not in the new CAD any more" % plenty(gone)
             elif len(refs) == 1:
                 n[k] = refs[0]
-            elif r["rule"] in ("action", "start", "module"):       # one step, one start, one base: not several rules
+            elif r["rule"] in ("action", "start", "module") or k == "on":      # one step, one start, one base: not several rules
                 n[k] = refs[-1] if r["rule"] == "action" else refs[0]
                 rep.look(what, "\"%s\" named one file, whose parts have several names now (%s); it now says %s" % (k, nm.some(refs, 4), n[k]))
             else:
@@ -946,6 +949,13 @@ def carry_rules(names, m, rules, frame, rep):
                 got = names.ref(x) if isinstance(x, str) else None
                 now += [x] if got is None else [y for y in got[0] if y not in now]
             n["held off"] = dict(r["held off"], units=now)
+        if isinstance(r.get("closeup"), dict) and isinstance(r["closeup"].get("units"), list):
+            now = []
+            for x in r["closeup"]["units"]:
+                got = names.ref(x) if isinstance(x, str) else None
+                now += [x] if got is None else [y for y in got[0] if y not in now]
+                gone_all += [y for y in got[1] if y not in gone_all] if got else []
+            n["closeup"] = dict(r["closeup"], units=now) if now else True       # none of them is left: a close-up is still wanted
         if isinstance(r.get("group"), str):
             g = names.r0.group_of(r["group"])
             if g is not None:
@@ -1068,6 +1078,9 @@ def carry_steps(names, m, doc, frame, whole):
                 if p.get("via"):
                     p["via"] = [[round(float(x), 2) + 0.0 for x in r @ np.array(q, dtype=np.float64)] for q in p["via"]]
         s["parts"] = [p for p in s.get("parts", []) if p["units"]]
+        if isinstance(s.get("closeup"), dict) and isinstance(s["closeup"].get("units"), list):
+            now = names.now(s["closeup"]["units"])
+            s["closeup"] = dict(s["closeup"], units=now) if now else True      # none of them is left: a close-up is still wanted
         cam = s.get("camera")
         if isinstance(cam, dict):
             if isinstance(cam.get("fit"), list):
@@ -1084,6 +1097,28 @@ def carry_steps(names, m, doc, frame, whole):
     used = {s.get("chapter") for s in steps}
     doc["chapters"] = [dict(c, context=[x for x in c.get("context", []) if x in used]) for c in doc.get("chapters", []) if c["id"] in used]
     return doc
+
+
+def carry_sources(names, m, doc, rep):
+    """Where to get a part stands under the name of its CAD file, so its links go along to the name it has now. A person has to look at
+    each of them: a page that sold the old part may sell it still."""
+    said, have = doc.get("sources"), {x["file"] for x in names.u1.values()}
+    if not isinstance(said, dict):
+        return
+    out = {}
+    for f, links in said.items():
+        had = [u for u, x in m.done.units.items() if x["file"] == f]
+        now = list(dict.fromkeys(names.u1[v]["file"] for v in names.now(had)))
+        what, free = "where to get \"%s\"" % f, [g for g in now if g != f and g not in said and g not in out]
+        if f in have or not had:                                   # a cable, or a name that meant no part before either
+            out[f] = links
+        elif not free:
+            rep.put_aside(what, "steps.json", {"sources": {f: links}}, "it is \"%s\" now, which has links of its own" % now[0] if now else GONE)
+        for g in free:
+            out[g] = links
+            rep.look(what, ("some of them are \"%s\" now, which got the same links" if len(now) > 1 else "it is \"%s\" now, and the links went along") % g +
+                     ": do they lead to the new part? They are in \"sources\" of steps.json")
+    doc["sources"] = out
 
 
 def edited(s, base):
@@ -1223,6 +1258,30 @@ def line_of(name, note):
         name, note.get("parts", "?"), note.get("steps", "?"), note.get("approved_or_by_hand", 0), note.get("put_away", "?"), note.get("why", ""))
 
 
+def tell_translations(work, node=None):
+    """Which languages now miss the translation of a text. What a translation is made for is known to tools/translate.mjs alone."""
+    have = os.path.join(work, "lang")
+    if not os.path.isdir(have) or not any(f.endswith(".json") for f in os.listdir(have)):
+        return
+    tool = os.path.join(nm.HERE, "translate.mjs")
+    q = lambda s: '"%s"' % s if " " in s else s      # noqa: E731
+    call = "node %s --data %s" % (q(nm.short(tool)), q(nm.short(work)))
+    try:
+        r = subprocess.run([node or shutil.which("node") or "node", tool, "--data", work, "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=60)
+        if not r.stdout.strip():
+            raise ValueError((r.stderr.strip().splitlines() or ["it gave no reason"])[-1])
+        states = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        say("The translations in lang were not compared with the texts as they are now (%s). This does it: %s" % (e, call))
+        return
+    for x in states:
+        if x.get("problem"):                                    # a table that cannot be read does not hide the others
+            say("%s was not compared with the texts as they are now: %s" % (x["name"], x["problem"]))
+        elif x["missing"]:
+            say("%s: %d of %d texts have no translation now, and readers see them as they are written. For the translator: %s --lang %s --export <file>.json" % (
+                x["name"], x["missing"], x["texts"], call, x["language"]))
+
+
 def back(work, name, which):
     recover(work)
     have = versions(work)
@@ -1244,6 +1303,7 @@ def back(work, name, which):
     say("%s is back as it was put away as version %s." % (name, pick[0]))
     say("  %s" % line_of(*pick))
     say("What stood there until now is kept as version %s (--back %s brings it back)." % (home, home))
+    tell_translations(work)
 
 
 # ====================================================================== the update
@@ -1600,6 +1660,7 @@ def update(args, work, name):
         f.write("\n".join(SAID) + "\n")
     swap(work, stage, home, note_of(work, "replaced by %s" % (doc["source"].get("path") or doc["source"].get("sub"))))
     remove(os.path.join(work, "update"))
+    tell_translations(work)
     return doc
 
 
@@ -1683,6 +1744,8 @@ def carried(args, work, name, stage, doc, doc0, asked):
     remarks = carry_remarks(names, remarks_doc, rep) if remarks_doc else None
     rep.kept["remark"] = len((remarks or {}).get("remarks", []))
     steps = carry_steps(names, m, steps_doc, frame, True) if steps_doc else None
+    if steps:
+        carry_sources(names, m, steps, rep)
     planned = carry_steps(names, m, planned_doc, frame, False) if steps_doc and planned_doc else None
     mine = [s for s in (steps_doc or {}).get("steps", []) if ps.kept(s) or edited(s, base)]
     rep.kept["approved step"] = sum(1 for s in mine if s.get("status") == "approved")
@@ -1776,6 +1839,8 @@ def after_plan(work, stage, m, names, rep, result, steps, steps_doc, base, mine,
             rep.look(step(now), "it was %s before %s in the CAD" % ("approved" if s.get("status") == "approved" else "changed by hand",
                                                                     "; ".join("%s %s" % (plenty(us), "was moved" if w == "moved" else "got another shape") for w, us in
                                                                               group(hit, lambda u: odd[m.how[u]]))))
+    for _, s, odd in ps.other_sizes(result["steps"], result.get("names") or {}, names.u1):
+        rep.look(step(s), odd + (": correct the words, or set the step back to proposed and plan again" if s.get("status") == "approved" else ": correct the words"))
     # ---- what the planner says
     report, was = nm.load(stage, "plan_report.json") or {}, nm.load(work, "plan_report.json") or {}
     before = {s.get("id"): s for s in (steps_doc or {}).get("steps", [])}

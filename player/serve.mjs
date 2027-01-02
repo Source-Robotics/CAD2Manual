@@ -9,8 +9,9 @@
 //     --allow <names>    with --host: the addresses or names it may be called by, separated by commas: --allow 192.168.1.20
 //     --write            with --host: people on the network can also save; without it they can only read
 //
-// Serves   /            -> player/dist (built by "npm ci" in player/; built again here when player/src is newer)
-//          /data/...    -> the data folder (model/model.glb, model/parts.json, steps*.json)
+// Serves   /            -> player/dist (built by "npm ci" in player/; built again here when player/src is newer), with lang/<code>.json,
+//                          what the page itself says in another language
+//          /data/...    -> the data folder (model/model.glb, model/parts.json, steps*.json, lang/<code>.json: the texts of the manual in it)
 //          /api/info    -> { ok, save, answers, exists }  the page asks this to know what the server can do
 //          /api/exists?path=data/<file>                  -> { ok, exists, mtime }: is a file there (asked before fetching one that may not exist yet)
 //          PUT /api/steps?path=data/<file>.json          review mode writes the steps file back
@@ -36,6 +37,8 @@
 //   - a site can let its own name point at 127.0.0.1 (DNS rebinding) and is then the same site for the browser. The Host
 //     header still carries that name, so every request, reading too, must call the server 127.0.0.1, localhost or [::1]
 //     with the right port, or by a name given with --allow.
+// One step in a frame (/?embed=1, see player/src/embed.js) may stand in a page of another local server, to try it in a documentation
+// that is being written: that page only shows, there is nothing in it to change a file with. (With &capture=1 it is not that page: see EMBED in main.js.)
 // On the network (--host) everybody who can reach the computer can read everything in the data folder, the CAD export too;
 // there is no password and no encryption. Use it at home, not in a public network.
 import http from 'node:http';
@@ -58,6 +61,8 @@ const TYPES = {
 const GUARD = { 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin', 'content-security-policy': "frame-ancestors 'self'", 'referrer-policy': 'same-origin' };
 
 const OWN_NAMES = ['127.0.0.1', 'localhost', '[::1]'];
+const IN_A_FRAME = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*";      // who may show one step in its page
+
 /** Is the server called by a name it knows, with the port the request came in on? names: more names than this computer's own. */
 function knownHost(req, names) {
   const host = String(req.headers.host || '').toLowerCase(), port = req.socket.localPort;
@@ -85,12 +90,9 @@ function sendFile(req, res, file, cache) {
   let fd = null, st = null, code = 404;                  // opened first, then measured: the file may be replaced at any moment
   try { if (fs.statSync(file).isFile()) { fd = fs.openSync(file, 'r'); st = fs.fstatSync(fd); } } catch (e) { if (fd !== null) fs.closeSync(fd); if (['EBUSY', 'EPERM', 'EACCES', 'EMFILE'].includes(e.code)) code = 503; }
   if (!st) { res.writeHead(code, { 'content-type': 'text/plain' }); res.end(code === 404 ? 'not found' : 'another program holds this file, try again'); return; }
-  res.writeHead(200, {
-    'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
-    'content-length': st.size,
-    'cache-control': cache ? 'max-age=3600' : 'no-store',
-    'x-mtime': String(Math.round(st.mtimeMs)),
-  });
+  const etag = `"${Math.round(st.mtimeMs).toString(36)}-${st.size.toString(36)}"`, keep = { 'cache-control': cache ? 'max-age=3600' : 'no-store', 'x-mtime': String(Math.round(st.mtimeMs)), etag };
+  if (req.headers['if-none-match'] === etag) { fs.closeSync(fd); res.writeHead(304, keep); res.end(); return; }      // a manual that is kept on a device asks like that (player/src/sw.js)
+  res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'content-length': st.size, ...keep });
   if (req.method === 'HEAD') { fs.closeSync(fd); res.end(); return; }
   // When the page goes away in the middle, or while this answer still waits behind another one, the file is closed too:
   // a file left open cannot be replaced in Windows, so the planner could not write its new plan.
@@ -145,7 +147,7 @@ const SESSIONS_KEPT = 10;        // copies "as it was when the session began" be
 const mtimeOf = (file) => { try { const st = fs.statSync(file); return st.isFile() ? Math.round(st.mtimeMs) : null; } catch { return null; } };
 
 /** Write through a temporary file, so that nobody ever reads half a file. */
-function writeWhole(file, text) {
+export function writeWhole(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.rmSync(tmp, { force: true });
@@ -177,7 +179,7 @@ export function saveText({ kind, file, text, base = null, force = false, session
   if (exists) {
     // what is there now must be a file of the same kind: a steps file is never replaced by answers, nor the other way round
     let old, readable = true;
-    try { old = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { readable = false; }
+    try { old = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\ufeff/, '')); } catch { readable = false; }      // some editors put a mark in front of UTF-8
     if (readable && !K.is(old)) {
       const other = Object.values(KINDS).find((k) => k !== K && k.is(old));
       if (other) return { code: 400, error: `${path.basename(file)} is ${other.name}: it is not replaced by ${K.name}` };
@@ -360,6 +362,7 @@ export function createServer({ dist = path.join(here, 'dist'), data, readOnly = 
       }
       const file = inside(dist, pathname === '/' ? 'index.html' : pathname.slice(1));
       if (!file) { res.writeHead(403); res.end(); return; }
+      if (pathname === '/' && url.searchParams.get('embed') === '1' && url.searchParams.get('capture') !== '1') res.setHeader('content-security-policy', IN_A_FRAME);
       return sendFile(req, res, file, false);
     } catch (e) {
       if (res.headersSent || res.destroyed) { res.destroy(); return; }
@@ -396,7 +399,7 @@ export function npmIn(dir, what = 'ci') {
 export function buildPlayer(say = () => {}) {
   const src = path.join(here, 'src'), built = path.join(here, 'dist', 'player.js');
   const there = fs.existsSync(built) && fs.existsSync(path.join(here, 'dist', 'index.html'));
-  const files = fs.existsSync(src) ? [path.join(here, 'build.mjs'), ...fs.readdirSync(src).map((f) => path.join(src, f))].filter((f) => fs.existsSync(f)) : [];
+  const files = fs.existsSync(src) ? [path.join(here, 'build.mjs'), ...fs.readdirSync(src, { recursive: true }).map((f) => path.join(src, f))].filter((f) => fs.existsSync(f)) : [];
   if (there && !files.some((f) => fs.statSync(f).mtimeMs > fs.statSync(built).mtimeMs)) return null;
   if (!files.length || !fs.existsSync(path.join(here, 'node_modules', 'esbuild'))) return there ? null : `the page is not built (player/dist is missing). Run this once: ${npmIn(here)}`;
   const r = spawnSync(process.execPath, [path.join(here, 'build.mjs')], { cwd: here, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true });

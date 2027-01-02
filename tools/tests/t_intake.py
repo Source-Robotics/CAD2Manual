@@ -660,6 +660,23 @@ def example():
     check("example: the plan places every part", {u["id"] for u in p["units"]} <= set(placed), sorted({u["id"] for u in p["units"]} - set(placed)))
     check("example: colours came along", len({m for m in re.findall(rb"srgb_([0-9a-f]{6})", open(os.path.join(ARGS.scratch, "manuals", "turntable", "model", "model.glb"), "rb").read())}) >= 7)
     check("example: under two minutes (%.0f s)" % secs, secs < 120)
+    way = np.array(json.loads(re.search(r'"id": "motor-power".*?"points": (\[\[.*?\]\])', helpers.guide("review-and-rules.md"), re.S).group(1)), dtype=float)
+    way = np.concatenate([np.linspace(a, b, 60) for a, b in zip(way, way[1:])])
+    lo, hi = next(np.array(u["box"]) for u in p["units"] if u["file"] == "Table plate")
+    check("example: the cable that the guide draws does not go through the table", not np.all((way > lo) & (way < hi), axis=1).any(), (way.max(0), lo, hi))
+    # an assembly becomes one piece after its steps were approved: the model is fine, the steps are not. And what is in it cannot be taken apart any more
+    for st in s["steps"]:
+        st["status"] = "approved"
+    write_json(s, "manuals", "turntable", "steps.json")
+    code, said = run("new_manual.py", "turntable", "--go-on", "--one", "Motor unit", "--into", folder("manuals"))
+    check("example: nothing is called fine above steps that were lost", code == 0 and "EDIT LOST" in said.partition("ABOUT WHAT YOU SAID")[2] and
+          "Nothing looks wrong in the model. Look at what is said at the end about your steps." in said and "--apart" not in said, said)
+    code, said = run("new_manual.py", "turntable", "--go-on", "--apart", "NEMA17 stepper motor", "--into", folder("manuals"))
+    check("example: --apart inside an assembly of one piece says that it changes nothing, and what does", code == 0 and
+          "--apart \"NEMA17 stepper motor\" changes nothing: it is inside \"Motor unit\", which is mounted in one piece. Say --apart \"Motor unit\" first." in said, said)
+    code, said = run("new_manual.py", "turntable", "--go-on", "--apart", "Motor unit", "--until", "model", "--into", folder("manuals"))
+    check("example: ... and then both are taken apart", code == 0 and "changes nothing" not in said and
+          "Motor unit-1/NEMA17 stepper motor-1" not in {u["id"] for u in read("manuals", "turntable", "model", "parts.json")["units"]}, said)
 
 
 # ====================================================================== a large assembly from SolidWorks
